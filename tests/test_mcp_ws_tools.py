@@ -1,0 +1,95 @@
+"""Tests for the MCP ws/captcha tools (task 10)."""
+
+import asyncio
+
+from src.mcp_server import server
+
+
+def run(coro):
+    return asyncio.run(coro)
+
+
+def _tool_names():
+    return {t.name for t in run(server.mcp.list_tools())}
+
+
+def test_ws_tools_are_registered():
+    names = _tool_names()
+    assert {"browser_get_ws", "browser_ws_lock", "browser_ws_unlock"} <= names
+    assert {"browser_export_ws_state", "browser_detect_captcha", "browser_solve_captcha"} <= names
+
+
+def test_create_profile_sends_flags(monkeypatch):
+    calls = []
+    monkeypatch.setattr(server, "_request", lambda *a, **k: calls.append((a, k)) or {})
+    run(server.create_profile("alice", novnc=True, captcha=False))
+    body = calls[0][0][2]
+    assert body["novnc"] is True and body["captcha"] is False
+
+
+def test_create_profile_defaults_flags_false(monkeypatch):
+    calls = []
+    monkeypatch.setattr(server, "_request", lambda *a, **k: calls.append((a, k)) or {})
+    run(server.create_profile("alice"))
+    body = calls[0][0][2]
+    assert body["novnc"] is False and body["captcha"] is False
+
+
+def test_update_profile_only_proxy_omits_flags(monkeypatch):
+    # R30: a client changing only the proxy must not silently toggle the switches.
+    calls = []
+    monkeypatch.setattr(server, "_request", lambda *a, **k: calls.append((a, k)) or {})
+    run(server.update_profile("alice", proxy="socks5://1.2.3.4:1080"))
+    body = calls[0][0][2]
+    assert body["proxy"] == "socks5://1.2.3.4:1080"
+    assert "novnc" not in body and "captcha" not in body
+
+
+def test_update_profile_sends_explicit_flags(monkeypatch):
+    calls = []
+    monkeypatch.setattr(server, "_request", lambda *a, **k: calls.append((a, k)) or {})
+    run(server.update_profile("alice", novnc=True, captcha=True))
+    body = calls[0][0][2]
+    assert body["novnc"] is True and body["captcha"] is True
+
+
+def test_get_ws_uses_get_endpoint(monkeypatch):
+    calls = []
+    monkeypatch.setattr(server, "_request", lambda *a, **k: calls.append((a, k)) or {})
+    assert run(server.browser_get_ws("al/ice")) == {}
+    method, path = calls[0][0][:2]
+    assert (method, path) == ("GET", "/browser/al%2Fice/ws")
+
+
+def test_ws_lock_post_and_unlock_delete(monkeypatch):
+    calls = []
+    monkeypatch.setattr(server, "_request", lambda *a, **k: calls.append((a, k)) or {})
+    run(server.browser_ws_lock("alice"))
+    assert calls[-1][0][:2] == ("POST", "/browser/alice/ws-lock")
+    run(server.browser_ws_unlock("alice"))
+    assert calls[-1][0][:2] == ("DELETE", "/browser/alice/ws-lock")
+
+
+def test_export_ws_state_uses_get_endpoint(monkeypatch):
+    calls = []
+    monkeypatch.setattr(server, "_request", lambda *a, **k: calls.append((a, k)) or {})
+    assert run(server.browser_export_ws_state("alice")) == {}
+    assert calls[0][0][:2] == ("GET", "/browser/alice/ws-state")
+
+
+def test_detect_captcha_posts_without_body(monkeypatch):
+    calls = []
+    monkeypatch.setattr(server, "_request", lambda *a, **k: calls.append((a, k)) or {})
+    assert run(server.browser_detect_captcha("alice")) == {}
+    method, path = calls[0][0][:2]
+    assert (method, path) == ("POST", "/browser/alice/page/detect-captcha")
+    assert len(calls[0][0]) == 2 and not calls[0][1]  # no body sent
+
+
+def test_solve_captcha_passes_kind(monkeypatch):
+    calls = []
+    monkeypatch.setattr(server, "_request", lambda *a, **k: calls.append((a, k)) or {})
+    assert run(server.browser_solve_captcha("alice", "turnstile")) == {}
+    method, path = calls[0][0][:2]
+    assert (method, path) == ("POST", "/browser/alice/page/solve-captcha")
+    assert calls[0][0][2] == {"kind": "turnstile"}
