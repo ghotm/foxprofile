@@ -51,3 +51,19 @@ class EvaluateRequest(BaseModel):
 
 class TabNewRequest(BaseModel):
     url: str | None = None
+
+
+CaptchaKind = Literal["turnstile", "interstitial", "recaptcha_v2", "recaptcha_v3", "cutcaptcha"]
+
+
+class CaptchaDetectResponse(BaseModel):
+    type: CaptchaKind | None
+
+
+class CaptchaSolveRequest(BaseModel):
+    kind: CaptchaKind
+
+
+class CaptchaSolveResponse(BaseModel):
+    solved: bool
+    type: CaptchaKind

@@ -15,6 +15,10 @@ from urllib.parse import unquote, urlparse
 
 from aiohttp import web
 
+from src.core import config
+from src.services.browser import captcha
+from src.services.browser.captcha import SUPPORTED
+
 ALLOWED_SCHEMES = ("http", "https", "about")
 MAX_FULL_PAGE_HEIGHT = 16_384
 MAX_TEXT = 40_000
@@ -71,12 +75,15 @@ def _truncate(text: str, limit: int) -> tuple[str, bool]:
 class PageController:
     """Executes control actions against a Playwright BrowserContext."""
 
-    def __init__(self, context: Any, initial_page: Any = None) -> None:
+    def __init__(self, context: Any, initial_page: Any = None, captcha: bool = False) -> None:
         self._context = context
         # A shared context belongs to every attached client: the runner passes
         # the page it opened for itself so actions never land in someone
         # else's tab by accident.
         self._current: Any = initial_page
+        # The profile's captcha switch: detect/solve refuse to run without it,
+        # because the browser must have been launched with the captcha addon.
+        self._captcha = captcha
 
     # --- page selection ---------------------------------------------------
 
@@ -224,6 +231,34 @@ class PageController:
         self._current = None
         return await self.tabs()
 
+    # --- captcha ------------------------------------------------------------
+
+    def _require_captcha(self) -> None:
+        if not self._captcha:
+            # The captcha addon is only injected when the profile's switch is
+            # on; solving without it cannot work, so refuse up front.
+            raise ControlError("captcha is not enabled for this profile")
+
+    async def detect_captcha(self) -> dict[str, Any]:
+        """Which supported captcha the active tab currently shows, if any."""
+        self._require_captcha()
+
+        page = await self._page()
+        return {"type": await captcha.detect(page)}
+
+    async def solve_captcha(self, kind: str = "") -> dict[str, Any]:
+        """Solve a captcha of `kind` in the active tab; the token is applied there."""
+        self._require_captcha()
+        if kind not in SUPPORTED:
+            raise ControlError(f"Unsupported captcha kind: {kind}")
+
+        page = await self._page()
+        try:
+            await captcha.solve(page, kind, config.TWOCAPTCHA_API_KEY)
+        except captcha.CaptchaConfigError as e:
+            raise ControlError(str(e)) from e
+        return {"solved": True, "type": kind}
+
     ACTIONS = (
         "navigate",
         "back",
@@ -242,6 +277,8 @@ class PageController:
         "tab_new",
         "tab_select",
         "tab_close",
+        "detect_captcha",
+        "solve_captcha",
     )
 
     async def dispatch(self, action: str, params: dict[str, Any]) -> Any:
@@ -277,10 +314,12 @@ def build_app(controller: PageController, token: str) -> web.Application:
     return app
 
 
-async def serve(context: Any, initial_page: Any = None) -> tuple[web.AppRunner, int, str]:
+async def serve(
+    context: Any, initial_page: Any = None, captcha: bool = False
+) -> tuple[web.AppRunner, int, str]:
     """Start the control server for a context. Returns (runner, port, token)."""
     token = secrets.token_urlsafe(24)
-    controller = PageController(context, initial_page=initial_page)
+    controller = PageController(context, initial_page=initial_page, captcha=captcha)
     runner = web.AppRunner(build_app(controller, token), access_log=None)
     await runner.setup()
     site = web.TCPSite(runner, "127.0.0.1", 0)

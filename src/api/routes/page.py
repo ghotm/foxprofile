@@ -11,6 +11,9 @@ from ...services.browser.launcher import BrowserControlError
 from ..dependencies import get_browser_launcher, get_profile_manager
 from ..helpers import require_profile
 from ..schemas.page import (
+    CaptchaDetectResponse,
+    CaptchaSolveRequest,
+    CaptchaSolveResponse,
     ClickAtRequest,
     ClickRequest,
     EvaluateRequest,
@@ -153,3 +156,21 @@ def tab_select(name: str, index: int, pm=_PM, bl=_BL) -> dict:
 @router.delete("/tabs/{index}")
 def tab_close(name: str, index: int, pm=_PM, bl=_BL) -> dict:
     return _run(name, pm, bl, "tab_close", {"index": index})
+
+
+@router.post(
+    "/detect-captcha",
+    response_model=CaptchaDetectResponse,
+)
+def detect_captcha(name: str, pm=_PM, bl=_BL) -> CaptchaDetectResponse:
+    """Which supported captcha the active tab currently shows, null when none."""
+    return CaptchaDetectResponse(**_run(name, pm, bl, "detect_captcha"))
+
+
+@router.post(
+    "/solve-captcha",
+    response_model=CaptchaSolveResponse,
+)
+def solve_captcha(name: str, body: CaptchaSolveRequest, pm=_PM, bl=_BL) -> CaptchaSolveResponse:
+    """Solve a captcha of `kind` in the active tab; the token is applied in the page."""
+    return CaptchaSolveResponse(**_run(name, pm, bl, "solve_captcha", {"kind": body.kind}))

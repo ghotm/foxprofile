@@ -319,7 +319,9 @@ async def run_ws(
             context.on("close", lambda: close_event.set())
             browser.on("disconnected", lambda _browser: close_event.set())
 
-            control_runner, port, token = await control.serve(context, initial_page=own_page)
+            control_runner, port, token = await control.serve(
+                context, initial_page=own_page, captcha=profile.captcha
+            )
             # CONTROL must precede BROWSER_STARTED: the launcher reports the
             # profile ready on BROWSER_STARTED and callers may control it at once.
             _safe_print(f"CONTROL:{port}:{token}")
@@ -459,7 +461,7 @@ async def run_browser(
             context.on("page", watch)
             context.on("close", lambda: close_event.set())
 
-            control_runner, port, token = await control.serve(context)
+            control_runner, port, token = await control.serve(context, captcha=profile.captcha)
             # CONTROL must precede BROWSER_STARTED: the launcher reports the
             # profile ready on BROWSER_STARTED and callers may control it at once.
             _safe_print(f"CONTROL:{port}:{token}")
