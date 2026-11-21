@@ -4,6 +4,19 @@
 
 ## [Unreleased]
 
+### Thêm
+- **Triển khai Docker một container** (`Dockerfile`, `docker-compose.yml`, `docker/entrypoint.sh`): web panel, REST API, MCP, Camoufox, Xvfb và trợ thủ noVNC chạy chung; `./data` giữ `profiles.json`, thư mục từng profile, log, `schema_version.json`, `runtime.json` và `backups/` qua mọi lần rebuild. Có `PUID`/`PGID`, `shm_size: 1g` và font CJK để tab không crash và trang tiếng Trung/Nhật/Hàn không thành ô vuông.
+- **noVNC theo từng profile** (mặc định tắt): profile bật noVNC chạy trên Xvfb ở độ phân giải thật (`FOXPROFILE_NOVNC_RESOLUTION`, mặc định `1280x800x24`), xem tại `/p/<tên>/vnc?token=...`; cần `HEADLESS=virtual`.
+- **Phiên trình duyệt dùng chung qua WebSocket**: mở một cổng `ws://<host>:9300/p/<tên>?token=...`; nhiều client Playwright dùng cùng context với fingerprint, proxy, timezone và cookie của profile, và REST/MCP cũng đi qua chính trình duyệt đó. Thêm `GET /browser/<tên>/ws`, `POST`/`DELETE /browser/<tên>/ws-lock`; trong lúc khóa, launch và thao tác trang trả 409 `profile_busy`. Đóng context bị từ chối; `browser.close()` được trả thành công giả rồi ngắt riêng client đó; muốn kết thúc profile thì gọi stop.
+- **Giải captcha** (bật theo profile, mặc định tắt): `POST /browser/<tên>/page/detect-captcha` và `POST /browser/<tên>/page/solve-captcha`; hỗ trợ Turnstile/Interstitial dạng bấm và reCAPTCHA v2/v3/CutCaptcha qua `FOXPROFILE_TWOCAPTCHA_API_KEY`. MCP có thêm `browser_detect_captcha`, `browser_solve_captcha`.
+- MCP có thêm `browser_get_ws`, `browser_ws_lock`, `browser_ws_unlock`, `browser_export_ws_state`.
+- Tài liệu `docs/WS.md` (quy ước client WebSocket) và `docs/DEPLOY.md` (Docker, volume, khôi phục sau rebuild).
+
+### Thay đổi
+- Ở chế độ server (`python -m src.server`), mỗi profile chạy một launch server WebSocket với context bền (`FOXPROFILE_WS_MODE=1`), và REST/MCP trở thành client của chính phiên đó thay vì runner tự mở trình duyệt. Hành vi REST/MCP không đổi; chế độ desktop giữ nguyên.
+- Dữ liệu cũ được nâng cấp tại chỗ: profile thiếu `novnc`/`captcha` nhận `false`, có ghi `schema_version.json`; nếu `runtime.json` khác phiên bản đang chạy, FoxProfile sao lưu profile vào `backups/` rồi từ chối khởi động, không tự xóa hay tạo lại profile.
+- Cấu hình mới: `FOXPROFILE_WS_MODE`, `FOXPROFILE_WS_PORT`, `FOXPROFILE_PUBLIC_WS_HOST`, `FOXPROFILE_NOVNC_RESOLUTION`, `FOXPROFILE_TWOCAPTCHA_API_KEY`; mỗi profile có thêm hai cờ `novnc` và `captcha`.
+
 ## [2.4.1] - 2026-11-18
 
 ### Sửa

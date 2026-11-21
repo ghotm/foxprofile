@@ -41,6 +41,7 @@ FoxProfile is free and open source, built in my spare time, and will stay that w
 - [Quick start](#quick-start)
 - [Timezone, locale and Check IP](#timezone-locale-and-check-ip)
 - [Server mode and web panel](#server-mode-and-web-panel)
+- [Docker (single container)](#docker-single-container)
 - [MCP: let AI agents drive the browser](#mcp-let-ai-agents-drive-the-browser)
 - [Chrome engine](#chrome-engine)
 - [Cookies and fingerprints](#cookies-and-fingerprints)
@@ -66,6 +67,10 @@ FoxProfile is free and open source, built in my spare time, and will stay that w
 - **Bulk actions**: launch, stop or delete many profiles at once.
 - **MCP server** so AI agents (Claude, Cursor...) can launch profiles, browse, click, type and take screenshots.
 - **Server mode + web panel** for VPS deployments: manage profiles and view their screens remotely, protected by a token.
+- **Docker in one container.** `docker compose up -d --build` gives you the API, web panel, Firefox, Xvfb and the noVNC helpers, with profiles, cookies and logs persisted in `./data`.
+- **Shared WebSocket sessions.** Connect Playwright straight to a running profile and use the same fingerprint, proxy, timezone, cookies and logins as the panel and MCP. One browser per profile, many clients, plus an explicit lock for exclusive work.
+- **Per-profile noVNC.** Tick **noVNC** on a profile to watch and click through its live screen in the browser, at a real resolution, token-protected.
+- **CAPTCHA solving.** A per-profile switch adds `playwright-captcha` to the launch: detect and solve Turnstile and Interstitial by clicking, or reCAPTCHA v2/v3 and CutCaptcha through a 2Captcha key. Available over REST and MCP.
 - **REST API** with Swagger docs for scripting.
 - **English** (default) and Vietnamese UI, switchable inside the app. Fonts are bundled, no network needed.
 
@@ -74,6 +79,7 @@ FoxProfile is free and open source, built in my spare time, and will stay that w
 - Python 3.10+
 - Windows, macOS or Linux (CI tests all three)
 - A few hundred MB of free disk space for Camoufox and the GeoIP database, plus ~140-190 MB for the Chrome engine if you use it
+- Docker with Compose v2 (optional, for the single-container deployment)
 
 ## Quick start
 
@@ -135,7 +141,28 @@ python -c "import secrets; print(secrets.token_urlsafe(32))"
 
 On a VPS, put the server behind an HTTPS reverse proxy (Caddy, Nginx) so the token is never sent in clear text. On a display-less Linux box, `FOXPROFILE_HEADLESS=virtual` (needs `xvfb`) runs browsers on a virtual display, which is harder to detect than plain headless.
 
-Full deployment guide (Ubuntu, systemd, nginx, HTTPS; in Vietnamese): [docs/DEPLOY.md](docs/DEPLOY.md).
+Full deployment guide (Ubuntu, systemd, nginx, HTTPS): [docs/DEPLOY.md](docs/DEPLOY.md).
+
+## Docker (single container)
+
+The repository ships a `Dockerfile` and `docker-compose.yml` that run the server mode, Firefox, Xvfb and the noVNC helpers in one container. Everything that must survive a rebuild lives in `./data`.
+
+```bash
+git clone https://github.com/chienbm98/foxprofile.git
+cd foxprofile
+cp .env.example .env
+printf 'FOXPROFILE_API_TOKEN=%s\n' \
+  "$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')" >> .env
+docker compose up -d --build
+```
+
+- Panel and API: `http://<host>:8000/`; shared WebSocket endpoint: `ws://<host>:9300/p/<profile>?token=<API token>`.
+- `./data` holds `profiles.json`, the per-profile browser data, logs, `schema_version.json`, `runtime.json` and automatic backups. A new image that changes the runtime backs the profiles up and refuses to start instead of touching them.
+- Set `PUID`/`PGID` to your host user (`id -u`, `id -g`) so files in `./data` stay writable. The compose file also sets `shm_size: 1g`, without which Firefox tabs crash on real pages.
+- Tick **noVNC** on a profile and open `http://<host>:8000/p/<name>/vnc?token=<API token>` to watch it; `FOXPROFILE_NOVNC_RESOLUTION` sets the virtual screen size.
+- The WebSocket client contract (lock, 409 `profile_busy`, clean disconnect, CAPTCHA endpoints) is in [docs/WS.md](docs/WS.md).
+
+The Docker image has not been built against a real daemon in this repository yet; the first `docker compose build` is the smoke test. [docs/DEPLOY.md](docs/DEPLOY.md) has the full sequence, the volume layout and the recovery steps.
 
 ## MCP: let AI agents drive the browser
 
@@ -169,6 +196,7 @@ Then just ask, e.g. *"Open profile tiktok-us-02, go to tiktok.com and send me a 
 | Cookies & fingerprints | `export_cookies`, `import_cookies`, `get_fingerprint`, `reset_fingerprint`, `check_proxy`, `check_profile_ip` |
 | Page | `browser_navigate`, `browser_back`, `browser_snapshot`, `browser_get_text`, `browser_click`, `browser_click_at`, `browser_type`, `browser_press`, `browser_wait_for`, `browser_screenshot`, `browser_evaluate` |
 | Tabs | `browser_tabs`, `browser_tab_new`, `browser_tab_select`, `browser_tab_close` |
+| Shared session & CAPTCHA | `browser_get_ws`, `browser_ws_lock`, `browser_ws_unlock`, `browser_export_ws_state`, `browser_detect_captcha`, `browser_solve_captcha` |
 
 There is deliberately **no** delete tool, so an agent cannot wipe an account's cookies by mistake. Only `http`, `https` and `about:blank` can be opened; `file://` and `about:config` are blocked.
 
@@ -213,6 +241,11 @@ Everything is optional. To override defaults, copy `.env.example` to `.env`.
 | `FOXPROFILE_API_TOKEN` | *(empty)* | Token for the API, web panel and MCP. Required when the API listens beyond `127.0.0.1` |
 | `FOXPROFILE_API_HOST` | `127.0.0.1` | API host |
 | `FOXPROFILE_API_PORT` | `8000` | API port |
+| `FOXPROFILE_WS_MODE` | `1` in server mode, else empty | Serve profiles through the shared WebSocket launch server |
+| `FOXPROFILE_WS_PORT` | `9300` | Public WebSocket gatekeeper port (`/p/<name>`) |
+| `FOXPROFILE_PUBLIC_WS_HOST` | *(empty)* | Host name used in WebSocket URLs; empty uses the request's `Host` header |
+| `FOXPROFILE_NOVNC_RESOLUTION` | `1280x800x24` | Xvfb screen size for profiles with noVNC enabled |
+| `FOXPROFILE_TWOCAPTCHA_API_KEY` | *(empty)* | 2Captcha key for reCAPTCHA v2/v3 and CutCaptcha solving |
 
 ### Proxy format
 
@@ -226,8 +259,15 @@ camoufox_data/<profile>/                       browser data: cookies, history, l
 camoufox_data/<profile>/fingerprint.json       device fingerprint (Camoufox engine)
 camoufox_data/<profile>/chrome_persona.json    device fingerprint (Chrome engine)
 camoufox_data/<profile>/tabs.json              tabs to reopen on next launch
+schema_version.json                            on-disk data schema ({"version": 2})
+runtime.json                                   runtime versions that last opened the data
+backups/profiles-<timestamp>/                  automatic backup made before refusing to start
 logs/foxprofile_YYYYMMDD.log                   daily log
 ```
+
+In the Docker deployment the same layout lives under `/data`: `profiles.json`,
+`profiles/<profile>/`, `logs/`, `schema_version.json`, `runtime.json` and
+`backups/`.
 
 > [!WARNING]
 > `camoufox_data/` holds the login cookies of every account. Never commit or share it.
@@ -252,6 +292,10 @@ Prefix `/api/v1`. The full reference is at `/docs` while the app is running.
 | `GET` | `/browser/{name}/status` | Whether the profile is running |
 | `POST` | `/browser/{name}/launch` | Launch and wait until ready or failed (409 if already running or busy) |
 | `POST` | `/browser/{name}/stop` | Stop |
+| `GET` | `/browser/{name}/ws` | Shared WebSocket endpoint `{name,url,locked}` (404 when not running or not in WS mode) |
+| `POST` / `DELETE` | `/browser/{name}/ws-lock` | Take / release the exclusive lock (`{name,locked}`); page actions answer 409 while locked |
+| `GET` | `/browser/{name}/ws-state` | Export the storage state (cookies + localStorage) for a manual backup |
+| `POST` | `/browser/{name}/page/detect-captcha` · `solve-captcha` | Detect / solve a CAPTCHA in the active tab |
 | `POST` | `/proxy/check` | Check a proxy |
 | `POST` | `/proxy/geo-check` | Same as `ip-check` for an unsaved `{proxy, timezone, locale}` |
 | `POST` | `/browser/{name}/page/navigate` · `back` | Open a URL in the active tab, go back |

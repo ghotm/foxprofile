@@ -41,6 +41,7 @@ FoxProfile miễn phí, mã nguồn mở, được làm vào thời gian rảnh 
 - [Bắt đầu nhanh](#bắt-đầu-nhanh)
 - [Timezone, locale và Kiểm tra IP](#timezone-locale-và-kiểm-tra-ip)
 - [Chế độ server và web panel](#chế-độ-server-và-web-panel)
+- [Docker (một container)](#docker-một-container)
 - [MCP: cho AI điều khiển trình duyệt](#mcp-cho-ai-điều-khiển-trình-duyệt)
 - [Engine Chrome](#engine-chrome)
 - [Cookie và fingerprint](#cookie-và-fingerprint)
@@ -66,6 +67,10 @@ FoxProfile miễn phí, mã nguồn mở, được làm vào thời gian rảnh 
 - **Thao tác hàng loạt**: chọn nhiều profile để mở, dừng hoặc xóa cùng lúc.
 - **MCP server**: Claude, Cursor... tự mở profile, lướt web, click, gõ, chụp màn hình.
 - **Chế độ server + web panel**: chạy trên VPS, quản lý và xem màn hình từ xa qua trình duyệt, có token bảo vệ.
+- **Docker trong một container.** `docker compose up -d --build` là có API, web panel, Firefox, Xvfb và các trợ thủ noVNC; profile, cookie và log nằm trong `./data` nên rebuild không mất.
+- **Phiên trình duyệt dùng chung qua WebSocket.** Nối Playwright thẳng vào profile đang chạy và dùng đúng fingerprint, proxy, timezone, cookie, đăng nhập như web panel và MCP. Mỗi profile một trình duyệt, nhiều client, có thêm khóa riêng khi cần độc quyền.
+- **noVNC theo từng profile.** Tích **noVNC** để xem và bấm trực tiếp lên màn hình thật của profile trong trình duyệt, có token bảo vệ.
+- **Giải captcha.** Bật công tắc theo profile để đưa `playwright-captcha` vào lúc mở: nhận và giải Turnstile, Interstitial bằng cách bấm, hoặc reCAPTCHA v2/v3 và CutCaptcha qua khóa 2Captcha. Dùng được qua REST và MCP.
 - **REST API** để điều khiển bằng script, có trang tài liệu Swagger.
 - Giao diện **tiếng Anh** (mặc định) và tiếng Việt, đổi ngay trong app. Font đóng gói sẵn, không cần mạng.
 
@@ -74,6 +79,7 @@ FoxProfile miễn phí, mã nguồn mở, được làm vào thời gian rảnh 
 - Python 3.10 trở lên
 - Windows, macOS hoặc Linux (CI chạy test trên cả ba)
 - Vài trăm MB dung lượng trống cho Camoufox và cơ sở dữ liệu GeoIP, thêm ~140-190 MB nếu dùng engine Chrome
+- Docker có Compose v2 (không bắt buộc, cho cách chạy một container)
 
 ## Bắt đầu nhanh
 
@@ -137,6 +143,27 @@ Khi đưa lên VPS, nên đặt server sau reverse proxy có HTTPS (Caddy, Nginx
 
 Hướng dẫn triển khai đầy đủ (Ubuntu, systemd, nginx, HTTPS): [docs/DEPLOY.md](docs/DEPLOY.md).
 
+## Docker (một container)
+
+Repo có sẵn `Dockerfile` và `docker-compose.yml` để chạy chế độ server, Firefox, Xvfb và các trợ thủ noVNC trong một container. Mọi thứ cần giữ qua các lần rebuild nằm trong `./data`.
+
+```bash
+git clone https://github.com/chienbm98/foxprofile.git
+cd foxprofile
+cp .env.example .env
+printf 'FOXPROFILE_API_TOKEN=%s\n' \
+  "$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')" >> .env
+docker compose up -d --build
+```
+
+- Web panel và API: `http://<địa-chỉ>:8000/`; WebSocket dùng chung: `ws://<địa-chỉ>:9300/p/<profile>?token=<API token>`.
+- `./data` chứa `profiles.json`, dữ liệu trình duyệt của từng profile, log, `schema_version.json`, `runtime.json` và bản sao lưu tự động. Image mới làm thay đổi runtime sẽ sao lưu profile rồi từ chối khởi động, không đụng vào dữ liệu.
+- Đặt `PUID`/`PGID` theo user trên máy (`id -u`, `id -g`) để file trong `./data` vẫn ghi được. File compose cũng đặt `shm_size: 1g`; thiếu mức này tab Firefox dễ crash khi mở trang thật.
+- Tích **noVNC** trên profile rồi mở `http://<địa-chỉ>:8000/p/<name>/vnc?token=<API token>` để xem; `FOXPROFILE_NOVNC_RESOLUTION` đặt kích thước màn hình ảo.
+- Quy ước client WebSocket (khóa, 409 `profile_busy`, cách ngắt sạch, các endpoint captcha) nằm trong [docs/WS.md](docs/WS.md).
+
+Image Docker chưa được build thử trên Docker daemon thật trong repo này; lần `docker compose build` đầu tiên chính là bước kiểm tra. [docs/DEPLOY.md](docs/DEPLOY.md) có trình tự đầy đủ, bố cục volume và cách khôi phục.
+
 ## MCP: cho AI điều khiển trình duyệt
 
 FoxProfile có sẵn MCP server, để Claude Code, Claude Desktop, Cursor, VS Code... tự quản lý profile và thao tác trên trang: mở URL, đọc trang, click, gõ, chụp màn hình.
@@ -169,6 +196,7 @@ Sau đó chỉ cần nhắn AI, ví dụ: *"Mở profile tiktok-us-02, vào tikt
 | Cookie & fingerprint | `export_cookies`, `import_cookies`, `get_fingerprint`, `reset_fingerprint`, `check_proxy`, `check_profile_ip` |
 | Trang | `browser_navigate`, `browser_back`, `browser_snapshot`, `browser_get_text`, `browser_click`, `browser_click_at`, `browser_type`, `browser_press`, `browser_wait_for`, `browser_screenshot`, `browser_evaluate` |
 | Tab | `browser_tabs`, `browser_tab_new`, `browser_tab_select`, `browser_tab_close` |
+| Phiên dùng chung & captcha | `browser_get_ws`, `browser_ws_lock`, `browser_ws_unlock`, `browser_export_ws_state`, `browser_detect_captcha`, `browser_solve_captcha` |
 
 MCP **không** có tool xóa profile, để AI không thể vô tình xóa cookie của tài khoản. Trang chỉ mở được `http`, `https` và `about:blank`; `file://` và `about:config` bị chặn.
 
@@ -213,6 +241,11 @@ Mọi cấu hình đều không bắt buộc. Muốn đổi thì sao chép `.env
 | `FOXPROFILE_API_TOKEN` | *(trống)* | Token cho API, web panel và MCP. Bắt buộc khi API nghe ngoài `127.0.0.1` |
 | `FOXPROFILE_API_HOST` | `127.0.0.1` | Địa chỉ API |
 | `FOXPROFILE_API_PORT` | `8000` | Cổng API |
+| `FOXPROFILE_WS_MODE` | `1` ở chế độ server, ngược lại trống | Chạy profile qua launch server WebSocket dùng chung |
+| `FOXPROFILE_WS_PORT` | `9300` | Cổng WebSocket công khai (`/p/<name>`) |
+| `FOXPROFILE_PUBLIC_WS_HOST` | *(trống)* | Tên máy dùng trong URL WebSocket; trống thì lấy header `Host` của request |
+| `FOXPROFILE_NOVNC_RESOLUTION` | `1280x800x24` | Kích thước màn hình Xvfb cho profile bật noVNC |
+| `FOXPROFILE_TWOCAPTCHA_API_KEY` | *(trống)* | Khóa 2Captcha để giải reCAPTCHA v2/v3 và CutCaptcha |
 
 ### Định dạng proxy
 
@@ -226,8 +259,15 @@ camoufox_data/<tên-profile>/                      dữ liệu trình duyệt: c
 camoufox_data/<tên-profile>/fingerprint.json      fingerprint thiết bị (engine Camoufox)
 camoufox_data/<tên-profile>/chrome_persona.json   fingerprint thiết bị (engine Chrome)
 camoufox_data/<tên-profile>/tabs.json             các tab sẽ được mở lại
+schema_version.json                               phiên bản schema dữ liệu ({"version": 2})
+runtime.json                                      phiên bản runtime mở dữ liệu lần cuối
+backups/profiles-<thời-điểm>/                     bản sao lưu tự động trước khi từ chối khởi động
 logs/foxprofile_YYYYMMDD.log                      log theo ngày
 ```
+
+Khi chạy Docker, đúng bố cục này nằm dưới `/data`: `profiles.json`,
+`profiles/<tên-profile>/`, `logs/`, `schema_version.json`, `runtime.json` và
+`backups/`.
 
 > [!WARNING]
 > `camoufox_data/` chứa cookie đăng nhập của mọi tài khoản. Không commit, không chia sẻ thư mục này.
@@ -252,6 +292,10 @@ Tiền tố: `/api/v1`. Xem đầy đủ tại `/docs` khi ứng dụng đang ch
 | `GET` | `/browser/{name}/status` | Profile có đang chạy không |
 | `POST` | `/browser/{name}/launch` | Mở trình duyệt, chờ đến khi mở xong hoặc lỗi (409 nếu đang chạy hoặc đang bận) |
 | `POST` | `/browser/{name}/stop` | Đóng trình duyệt |
+| `GET` | `/browser/{name}/ws` | Endpoint WebSocket dùng chung `{name,url,locked}` (404 khi chưa chạy hoặc không ở chế độ WS) |
+| `POST` / `DELETE` | `/browser/{name}/ws-lock` | Lấy / nhả khóa độc quyền (`{name,locked}`); thao tác trang trả 409 khi đang khóa |
+| `GET` | `/browser/{name}/ws-state` | Xuất storage state (cookie + localStorage) để sao lưu tay |
+| `POST` | `/browser/{name}/page/detect-captcha` · `solve-captcha` | Nhận diện / giải captcha trên tab đang chọn |
 | `POST` | `/proxy/check` | Kiểm tra proxy |
 | `POST` | `/proxy/geo-check` | Như `ip-check` cho tổ hợp `{proxy, timezone, locale}` chưa lưu |
 | `POST` | `/browser/{name}/page/navigate` · `back` | Mở URL trong tab đang chọn, quay lại trang trước |
