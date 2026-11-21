@@ -8,6 +8,7 @@ this module imports (and the runner boots) without it installed.
 
 from __future__ import annotations
 
+import os
 from typing import Any
 
 # The package that ships the addon directory; the launch needs the directory.
@@ -24,9 +25,22 @@ SUPPORTED: dict[str, tuple[bool, str]] = {
     "cutcaptcha": (True, "CUTCAPTCHA"),
 }
 
-# The interstitial detector blocks up to its timeout and then raises when the
-# challenge is absent, so it is probed last; the rest return quickly.
-DETECT_ORDER = ("turnstile", "recaptcha_v2", "recaptcha_v3", "cutcaptcha", "interstitial")
+# Most specific DOM first: cutcaptcha's widget and Cloudflare's markers are
+# narrow, while the reCAPTCHA v2 detector accepts any [data-sitekey] (which a
+# turnstile or cutcaptcha widget also carries) and v3 accepts any
+# iframe[title="reCAPTCHA"] (which v2 also renders). The interstitial detector
+# blocks up to its timeout and then raises when the challenge is absent, so it
+# is probed last; the rest return quickly.
+DETECT_ORDER = ("cutcaptcha", "turnstile", "recaptcha_v2", "recaptcha_v3", "interstitial")
+
+# Cloudflare-only markup, required on top of the library's detector before a
+# page is called turnstile: the generic [data-sitekey] match alone also fires
+# for reCAPTCHA v2 and CutCaptcha widgets.
+_TURNSTILE_MARKERS = (
+    'iframe[src*="challenges.cloudflare.com"]',
+    ".cf-turnstile",
+    "#cf-turnstile",
+)
 
 
 class UnsupportedCaptcha(RuntimeError):
@@ -53,6 +67,12 @@ def addons_for(profile: Any) -> list[str]:
     if not (path / "manifest.json").is_file():
         # A missing addon fails every solve at runtime; say so at launch time.
         raise CaptchaConfigError(f"playwright-captcha addon not found: {path}")
+    # prepare() writes the solver scripts into <addon>/scripts/, so an install
+    # owned by root (a Docker image installed without the chmod in the
+    # Dockerfile) fails every detect/solve with a PermissionError inside
+    # site-packages. Report the real cause at launch time instead.
+    if not os.access(path, os.W_OK):
+        raise CaptchaConfigError(f"playwright-captcha addon directory is not writable: {path}")
     return [str(path)]
 
 
@@ -88,11 +108,30 @@ def _api_solver(page: Any, api_key: str) -> Any:
     )
 
 
+async def _has_cloudflare_markers(page: Any) -> bool:
+    """Whether `page` shows markup only Cloudflare's turnstile produces.
+
+    Heuristic by design: a DOM read that fails is treated as "no marker" and
+    the next detector gets its chance.
+    """
+    for selector in _TURNSTILE_MARKERS:
+        try:
+            if await page.locator(selector).count():
+                return True
+        except Exception:  # noqa: BLE001 - a closed/odd page must not crash detect
+            continue
+    return False
+
+
 async def detect(page: Any) -> str | None:
     """Which supported captcha `page` currently shows, or None.
 
-    Tried in the order of `DETECT_ORDER`; the click solver detects every type,
-    so probing needs no API key.
+    Heuristic DOM-based detection: each kind's playwright-captcha detector is
+    tried in `DETECT_ORDER` (most specific first), and turnstile additionally
+    needs Cloudflare-only markup because its detector matches every
+    `[data-sitekey]` widget. A page it cannot classify yields None, so callers
+    may still need to pick the kind by hand. The click solver detects every
+    type, so probing needs no API key.
     """
     from playwright_captcha.utils.exceptions import CaptchaDataDetectionError
 
@@ -106,8 +145,13 @@ async def detect(page: Any) -> str | None:
                 # Only the interstitial detector raises, after its timeout,
                 # when the challenge is absent: keep looking past it.
                 continue
-            if data:
-                return kind
+            if not data:
+                continue
+            if kind == "turnstile" and not await _has_cloudflare_markers(page):
+                # A v2 / CutCaptcha widget also carries data-sitekey; without
+                # Cloudflare markup this is not turnstile, keep probing.
+                continue
+            return kind
     finally:
         await solver.cleanup()
     return None

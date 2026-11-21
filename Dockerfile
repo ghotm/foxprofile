@@ -62,6 +62,13 @@ WORKDIR /app
 COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 
+# playwright-captcha writes its solver scripts into the installed package's
+# addon/scripts/ at launch; the image installs as root but the entrypoint runs
+# as fox (or PUID/PGID), so that directory must be world-writable. a+rwX rather
+# than chown keeps it working after the entrypoint renumbers the user.
+RUN python -c "import playwright_captcha,os;print(os.path.dirname(playwright_captcha.__file__))" > /tmp/pc_path \
+    && chmod -R a+rwX "$(cat /tmp/pc_path)" && rm /tmp/pc_path
+
 # Fetch the Camoufox browser at build time so a fresh container can launch
 # without network access. Camoufox rewrites version metadata in this cache at
 # run time, so it must be owned by the runtime user.

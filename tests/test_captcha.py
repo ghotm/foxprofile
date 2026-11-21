@@ -139,6 +139,20 @@ def test_addons_for_ignores_the_addon_when_the_switch_is_off(monkeypatch):
     assert addons_for(Profile(name="p")) == []
 
 
+def test_addons_for_reports_a_non_writable_addon(monkeypatch, tmp_path):
+    # The solver writes <addon>/scripts/ at prepare(); a root-owned install in
+    # a container would otherwise fail every detect/solve with a 422 pointing
+    # inside site-packages. The launch must name the real cause.
+    from src.models.profile import Profile
+    from src.services.browser.captcha import addons_for
+
+    _fake_addon(monkeypatch, tmp_path)
+    monkeypatch.setattr(captcha_mod.os, "access", lambda *_args: False)
+
+    with pytest.raises(CaptchaConfigError, match="not writable"):
+        addons_for(Profile(name="p", captcha=True))
+
+
 class _RecordingSolver:
     """Stands in for ClickSolver / TwoCaptchaSolver; records every call."""
 
@@ -180,6 +194,24 @@ def _patch_solvers(monkeypatch):
     return pw
 
 
+class _Locator:
+    def __init__(self, count):
+        self._count = count
+
+    async def count(self):
+        return self._count
+
+
+class FakeDomPage:
+    """A page that only answers the Cloudflare-marker locators turnstile needs."""
+
+    def __init__(self, markers=()):
+        self.markers = set(markers)
+
+    def locator(self, selector):
+        return _Locator(1 if selector in self.markers else 0)
+
+
 def test_detect_returns_none_without_a_captcha(monkeypatch):
     from playwright_captcha.types import CaptchaType
 
@@ -187,13 +219,13 @@ def test_detect_returns_none_without_a_captcha(monkeypatch):
     _RecordingSolver.data = {}
     _RecordingSolver.raise_on_present = True  # interstitial raises once nothing was seen
 
-    assert run(detect(object())) is None
+    assert run(detect(FakeDomPage())) is None
     probed = [call[1] for call in _RecordingSolver.calls if call[0] == "detect"]
     assert probed == [
+        CaptchaType.CUTCAPTCHA,
         CaptchaType.CLOUDFLARE_TURNSTILE,
         CaptchaType.RECAPTCHA_V2,
         CaptchaType.RECAPTCHA_V3,
-        CaptchaType.CUTCAPTCHA,
         CaptchaType.CLOUDFLARE_INTERSTITIAL,  # last: it blocks until its timeout
     ]
 
@@ -205,7 +237,9 @@ def test_detect_reports_the_kind(monkeypatch):
     _RecordingSolver.data = {CaptchaType.CLOUDFLARE_TURNSTILE: {"site_key": "k"}}
     _RecordingSolver.raise_on_present = True
 
-    assert run(detect(object())) == "turnstile"
+    page = FakeDomPage({'iframe[src*="challenges.cloudflare.com"]'})
+
+    assert run(detect(page)) == "turnstile"
 
 
 def test_detect_reports_the_first_probe_that_finds_data(monkeypatch):
@@ -218,7 +252,61 @@ def test_detect_reports_the_first_probe_that_finds_data(monkeypatch):
     }
     _RecordingSolver.raise_on_present = True
 
-    assert run(detect(object())) == "recaptcha_v2"
+    assert run(detect(FakeDomPage())) == "recaptcha_v2"
+
+
+def test_detect_prefers_cutcaptcha_over_the_generic_widget_detectors(monkeypatch):
+    # A CutCaptcha widget also satisfies the [data-sitekey] probes of
+    # turnstile and reCAPTCHA v2; only its own selector is specific.
+    from playwright_captcha.types import CaptchaType
+
+    _patch_solvers(monkeypatch)
+    _RecordingSolver.data = {
+        CaptchaType.CUTCAPTCHA: {"site_key": "cut"},
+        CaptchaType.CLOUDFLARE_TURNSTILE: {"site_key": "cut"},
+        CaptchaType.RECAPTCHA_V2: {"site_key": "cut"},
+    }
+    _RecordingSolver.raise_on_present = True
+
+    assert run(detect(FakeDomPage())) == "cutcaptcha"
+
+
+def test_detect_reports_recaptcha_v2_when_turnstile_also_matches(monkeypatch):
+    # v2's widget carries data-sitekey, so the turnstile detector matches it
+    # too. Without Cloudflare markup the page must not be reported as turnstile.
+    from playwright_captcha.types import CaptchaType
+
+    _patch_solvers(monkeypatch)
+    _RecordingSolver.data = {
+        CaptchaType.CLOUDFLARE_TURNSTILE: {"site_key": "v2"},
+        CaptchaType.RECAPTCHA_V2: {"site_key": "v2"},
+    }
+    _RecordingSolver.raise_on_present = True
+
+    assert run(detect(FakeDomPage())) == "recaptcha_v2"
+
+
+def test_detect_does_not_call_a_widget_turnstile_without_cloudflare_markup(monkeypatch):
+    from playwright_captcha.types import CaptchaType
+
+    _patch_solvers(monkeypatch)
+    _RecordingSolver.data = {
+        CaptchaType.CLOUDFLARE_TURNSTILE: {"site_key": "https://example.com/key"}
+    }
+    _RecordingSolver.raise_on_present = True
+
+    assert run(detect(FakeDomPage())) is None
+
+
+def test_detect_accepts_each_cloudflare_marker(monkeypatch):
+    from playwright_captcha.types import CaptchaType
+
+    for marker in (".cf-turnstile", "#cf-turnstile"):
+        _patch_solvers(monkeypatch)
+        _RecordingSolver.data = {CaptchaType.CLOUDFLARE_TURNSTILE: {"site_key": "k"}}
+        _RecordingSolver.raise_on_present = True
+
+        assert run(detect(FakeDomPage({marker}))) == "turnstile"
 
 
 def test_solve_click_kind_probes_without_the_key(monkeypatch):

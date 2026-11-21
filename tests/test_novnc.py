@@ -4,8 +4,10 @@ import asyncio
 import json
 import os
 import pathlib
+import socket
 import subprocess
 import sys
+import threading
 import time
 
 import pytest
@@ -24,6 +26,26 @@ def test_free_port_allocates_two_different_ports():
     assert 0 < first < 65536
     assert 0 < second < 65536
     assert first != second
+
+
+def test_free_port_is_thread_safe():
+    ports: list[int] = []
+    lock = threading.Lock()
+
+    def worker():
+        port = free_port()
+        with lock:
+            ports.append(port)
+
+    threads = [threading.Thread(target=worker) for _ in range(20)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    assert len(ports) == 20
+    assert len(set(ports)) == 20
+    novnc._release_ports(*ports)
 
 
 def test_build_commands_use_the_given_ports():
@@ -97,6 +119,52 @@ def test_spawn_rejects_a_websockify_that_exits_immediately(monkeypatch):
         novnc.spawn(":99", "1280x800x24")
 
     assert vnc_proc.terminated
+
+
+def test_spawn_refuses_a_port_someone_else_is_serving(monkeypatch):
+    # The port may be another profile's x11vnc. Reusing it would show that
+    # profile's screen to this profile's viewers once the token check passes.
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as occupied:
+        occupied.bind(("127.0.0.1", 0))
+        occupied.listen()
+        port = occupied.getsockname()[1]
+        monkeypatch.setattr(novnc, "free_port", lambda: port)
+
+        def explode(*_args, **_kwargs):
+            raise AssertionError("spawn must not start helpers on an occupied port")
+
+        monkeypatch.setattr(novnc.subprocess, "Popen", explode)
+
+        with pytest.raises(RuntimeError, match="already in use"):
+            novnc.spawn(":99", "1280x800x24")
+
+
+def test_spawn_rejects_an_x11vnc_that_exits_immediately(monkeypatch):
+    real_popen = subprocess.Popen
+    procs = []
+
+    def recording_popen(command, **kwargs):
+        proc = real_popen(command, **kwargs)
+        procs.append(proc)
+        return proc
+
+    vnc_cmd = [
+        sys.executable,
+        "-c",
+        "import sys;sys.stderr.write('boom: cannot open display\\n');sys.exit(3)",
+    ]
+    ws_cmd = [sys.executable, "-c", "import time;time.sleep(30)"]
+    monkeypatch.setattr(novnc, "build_vnc_command", lambda *a, **k: (list(vnc_cmd), list(ws_cmd)))
+    monkeypatch.setattr(novnc, "_named_websockify", lambda command: command)
+    monkeypatch.setattr(novnc.subprocess, "Popen", recording_popen)
+
+    with pytest.raises(RuntimeError, match="x11vnc exited immediately") as err:
+        novnc.spawn(":99", "1280x800x24")
+
+    assert "boom: cannot open display" in str(err.value)
+    # websockify had already started; both it and x11vnc are gone.
+    assert len(procs) == 2
+    assert all(proc.poll() is not None for proc in procs)
 
 
 def test_parse_novnc_line_edges():
@@ -224,3 +292,57 @@ def test_display_records_and_stops_extra_pids(monkeypatch, tmp_path):
                 proc.kill()
             proc.wait()
         display.clear()
+
+
+def test_websockify_proxy_enables_a_heartbeat(monkeypatch):
+    # A client that disappears without FIN (NAT timeout, network drop) leaves
+    # both pumps blocked; the heartbeat turns that into a closed upstream, so
+    # the existing cleanup path runs instead of leaking the session.
+    from src.api.routes import stream as stream_mod
+
+    captured: dict = {}
+
+    class FakeUpstream:
+        async def close(self):
+            pass
+
+    class FakeSession:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+        async def ws_connect(self, url, **kwargs):
+            captured["url"] = url
+            captured.update(kwargs)
+            return FakeUpstream()
+
+    class FakeWebSocket:
+        def __init__(self):
+            from types import SimpleNamespace
+
+            launcher = SimpleNamespace(novnc_endpoint=lambda name: (6081, "secret-token"))
+            pm = SimpleNamespace(profiles={"alice": SimpleNamespace(engine="camoufox")})
+            self.app = SimpleNamespace(
+                state=SimpleNamespace(
+                    container=SimpleNamespace(browser_launcher=launcher, profile_manager=pm)
+                )
+            )
+            self.accepted = False
+
+        async def accept(self):
+            self.accepted = True
+
+    async def noop_bridge(websocket, upstream):
+        return
+
+    monkeypatch.setattr(stream_mod.aiohttp, "ClientSession", FakeSession)
+    monkeypatch.setattr(stream_mod, "_bridge", noop_bridge)
+
+    websocket = FakeWebSocket()
+    asyncio.run(stream_mod.vnc_websockify(websocket, "alice", token="secret-token"))
+
+    assert websocket.accepted
+    assert captured["url"] == "ws://127.0.0.1:6081/"
+    assert captured["heartbeat"] == 30
