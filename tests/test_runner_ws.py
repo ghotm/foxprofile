@@ -43,3 +43,27 @@ def test_missing_humanize_module_does_not_fail_the_launch(monkeypatch):
     monkeypatch.setitem(sys.modules, "camoufox.humanize", None)
 
     humanize_browser(object(), "windows")
+
+
+def test_full_ws_url_is_reported(capsys):
+    # The port alone is not connectable: the endpoint may bind ::1 and its
+    # path carries a uuid, so the runner forwards the whole URL.
+    from urllib.parse import urlsplit
+
+    from src.services.browser.runner import announce_ws_url
+
+    class FakeServer:
+        ws_url = "ws://[::1]:45123/0123456789abcdef"
+
+    announce_ws_url(FakeServer())
+
+    out = capsys.readouterr().out
+    line = next(line for line in out.splitlines() if line.startswith("WSURL:"))
+    reported = urlsplit(line.removeprefix("WSURL:"))
+    expected = urlsplit(FakeServer.ws_url)
+    assert (reported.hostname, reported.port, reported.path) == (
+        expected.hostname,
+        expected.port,
+        expected.path,
+    )
+    assert reported.scheme == expected.scheme

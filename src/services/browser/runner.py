@@ -21,7 +21,7 @@ from src.services.browser import control, session
 from src.services.browser import display as xvfb
 from src.services.browser.captcha import addons_for
 from src.services.browser.fingerprint import load_or_create
-from src.services.browser.ws_launch import build_server_options, spawn_server
+from src.services.browser.ws_launch import WsServer, build_server_options, spawn_server
 from src.services.proxy.geo_check import requests_proxy_url
 from src.utils.proxy_parser import parse_proxy
 
@@ -217,6 +217,17 @@ def humanize_browser(browser: object, os_type: str) -> None:
     attach(browser, True, os_type)
 
 
+def announce_ws_url(ws_server: WsServer) -> None:
+    """Forward the launch server's full endpoint, right after its port.
+
+    The port alone cannot be turned into a connectable address: playwright
+    binds localhost (IPv6 ``[::1]`` on many hosts) and the path carries a
+    per-launch uuid. ``spawn_server`` printed ``WS:<port>`` already; this
+    line carries the URL its clients must use verbatim.
+    """
+    _safe_print(f"WSURL:{ws_server.ws_url}")
+
+
 async def run_ws(
     profile_name: str,
     proxy_str: str,
@@ -266,6 +277,7 @@ async def run_ws(
             launch_options(**launch_config), profile_dir, virtual_display
         )
         ws_server = await spawn_server(profile_name, options, _safe_print)
+        announce_ws_url(ws_server)
 
         async with async_playwright() as pw:
             browser = await pw.firefox.connect(ws_server.ws_url)
