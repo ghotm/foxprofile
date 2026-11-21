@@ -46,3 +46,18 @@ RESTORE_TABS = _env("RESTORE_TABS", "true").strip().lower() in ("1", "true", "ye
 # Shared secret for the REST API, the web panel and the MCP server. Required
 # whenever the API listens on anything other than the loopback interface.
 API_TOKEN = _env("API_TOKEN", "")
+
+# Server mode: the API speaks to a remote browser service over a WebSocket
+# instead of launching browsers in-process.
+WS_MODE = _env("WS_MODE", "") == "1"
+# Port the browser service listens on inside the container.
+WS_PORT = int(_env("WS_PORT", "9300"))
+# Port the API advertises to noVNC clients.
+WS_INTERNAL_PORT = int(_env("WS_INTERNAL_PORT", "9301"))
+# Public host name noVNC clients should connect to; empty means the request host.
+PUBLIC_WS_HOST = _env("PUBLIC_WS_HOST", "")
+NOVNC_RESOLUTION = _env("NOVNC_RESOLUTION", "1280x800x24")
+TWOCAPTCHA_API_KEY = _env("TWOCAPTCHA_API_KEY", "")
+
+# Bumped when the on-disk profile layout changes, so state can be migrated.
+SCHEMA_VERSION = 2
