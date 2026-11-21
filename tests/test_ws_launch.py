@@ -1,0 +1,201 @@
+import asyncio
+import json
+import os
+import sys
+import textwrap
+
+import pytest
+
+from src.services.browser import ws_launch
+from src.services.browser.ws_launch import (
+    build_server_options,
+    camelize_options,
+    node_executable,
+    parse_ws_line,
+    spawn_server,
+)
+
+
+def test_camelize_keeps_leading_underscore():
+    out = camelize_options({"firefox_user_prefs": {"a": 1}, "_sharedBrowser": True})
+    assert out == {"firefoxUserPrefs": {"a": 1}, "_sharedBrowser": True}
+
+
+def test_build_server_options_adds_persistent_shared(tmp_path):
+    opts = build_server_options(
+        base={"executable_path": "/x/firefox", "headless": False},
+        profile_dir=tmp_path,
+        display=":99",
+    )
+    assert opts["_userDataDir"] == str(tmp_path)
+    assert opts["_sharedBrowser"] is True
+    assert opts["env"]["DISPLAY"] == ":99"
+    assert "humanize" not in opts
+
+
+def test_parse_ws_line():
+    assert parse_ws_line("Websocket endpoint: ws://127.0.0.1:45123/abc") == (
+        "ws://127.0.0.1:45123/abc"
+    )
+    assert parse_ws_line("noise") is None
+
+
+def test_node_executable_points_into_playwright_driver():
+    node = node_executable()
+    assert os.sep in node
+    assert os.path.basename(node) in ("node", "node.exe")
+
+
+# Stands in for launch_server.js: reads the base64 options from stdin, checks
+# the private options, reports the endpoint, then waits for stdin to close.
+FAKE_SERVER = """
+import base64, json, sys
+
+opts = json.loads(base64.b64decode(sys.stdin.readline()))
+if opts.get("_sharedBrowser") is not True:
+    print("LAUNCH_FAILED: _sharedBrowser missing")
+    sys.exit(1)
+port = int(opts["env"]["DISPLAY"][1:])
+print("WS:" + str(port))
+print("Websocket endpoint: ws://127.0.0.1:%d/abc" % port)
+sys.stdout.flush()
+sys.stdin.read()  # keep running until the parent closes stdin
+print("STOPPED")
+"""
+
+
+def fake_server(tmp_path):
+    script = tmp_path / "fake_server.py"
+    script.write_text(textwrap.dedent(FAKE_SERVER), encoding="utf-8")
+    return script
+
+
+def test_spawn_server_round_trip(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(ws_launch, "_driver_paths", lambda: (sys.executable, str(tmp_path)))
+    monkeypatch.setattr(ws_launch, "_SCRIPT", str(fake_server(tmp_path)))
+    opts = build_server_options(
+        base={"executable_path": "/x/firefox", "headless": False},
+        profile_dir=tmp_path,
+        display=":55",
+    )
+    lines: list[str] = []
+
+    async def scenario():
+        server = await spawn_server("p1", opts, lines.append)
+        assert server.ws_url == "ws://127.0.0.1:55/abc"
+        assert server.port == 55
+        assert lines == []
+        await server.stop()
+        assert server.proc.returncode == 0
+
+    asyncio.run(scenario())
+    # The runner protocol line is reported on our stdout, not through `log`.
+    assert "WS:55" in capsys.readouterr().out
+
+
+def test_spawn_server_reports_launch_failure(tmp_path, monkeypatch):
+    script = tmp_path / "fake_server.py"
+    script.write_text("import sys\nprint('LAUNCH_FAILED: nope')\nsys.exit(1)\n", encoding="utf-8")
+    monkeypatch.setattr(ws_launch, "_driver_paths", lambda: (sys.executable, str(tmp_path)))
+    monkeypatch.setattr(ws_launch, "_SCRIPT", str(script))
+    opts = build_server_options(base={}, profile_dir=tmp_path, display=":0")
+
+    async def scenario():
+        with pytest.raises(RuntimeError, match="nope"):
+            await spawn_server("p1", opts, lambda _line: None)
+
+    asyncio.run(scenario())
+
+
+def test_launch_server_js_reports_launch_failure(tmp_path):
+    # End-to-end through the real node driver and launch_server.js: a missing
+    # executable fails fast, so this needs no browser and no network.
+    opts = build_server_options(
+        base={"executable_path": str(tmp_path / "missing-firefox"), "headless": True},
+        profile_dir=tmp_path,
+        display=":99",
+    )
+
+    async def scenario():
+        with pytest.raises(RuntimeError, match="LAUNCH_FAILED"):
+            await spawn_server("p1", opts, lambda _line: None, timeout=60)
+
+    asyncio.run(scenario())
+
+
+def test_launch_server_js_round_trip_with_fake_driver(tmp_path, monkeypatch):
+    # Real launch_server.js and real node, with a stub playwright driver: proves
+    # the base64/stdin handshake and the WS/endpoint protocol without a browser.
+    driver = tmp_path / "driver"
+    driver.mkdir()
+    (driver / "index.js").write_text(
+        textwrap.dedent(
+            """
+            module.exports = {
+              firefox: {
+                launchServer: async (options) => {
+                  console.log('OPTIONS:' + JSON.stringify(options));
+                  return {
+                    wsEndpoint: () => 'ws://127.0.0.1:4567/xyz',
+                    close: () => Promise.resolve(),
+                  };
+                },
+              },
+            };
+            """
+        ),
+        encoding="utf-8",
+    )
+    node = node_executable()
+    monkeypatch.setattr(ws_launch, "_driver_paths", lambda: (node, str(driver)))
+    opts = build_server_options(
+        base={"executable_path": "/x/firefox", "headless": False},
+        profile_dir=tmp_path,
+        display=":77",
+    )
+    lines: list[str] = []
+
+    async def scenario():
+        server = await spawn_server("p1", opts, lines.append, timeout=30)
+        assert server.ws_url == "ws://127.0.0.1:4567/xyz"
+        assert server.port == 4567
+        await server.stop()
+        assert server.proc.returncode == 0
+
+    asyncio.run(scenario())
+    options_line = next(line for line in lines if "OPTIONS:" in line)
+    received = json.loads(options_line.split("OPTIONS:", 1)[1])
+    assert received["_sharedBrowser"] is True
+    assert received["_userDataDir"] == str(tmp_path)
+    assert received["env"]["DISPLAY"] == ":77"
+    assert "humanize" not in received
+
+
+def test_ws_server_stop_terminates_after_timeout(monkeypatch):
+    monkeypatch.setattr(ws_launch, "_STOP_TIMEOUT", 0.05)
+
+    class FakeStdin:
+        closed = False
+
+        def close(self):
+            self.closed = True
+
+    class FakeProc:
+        returncode = None
+
+        def __init__(self):
+            self.stdin = FakeStdin()
+            self.terminated = False
+
+        async def wait(self):
+            await asyncio.sleep(10)
+            return 0
+
+        def terminate(self):
+            self.terminated = True
+            self.returncode = 0
+
+    proc = FakeProc()
+    asyncio.run(ws_launch.WsServer(proc, "ws://127.0.0.1:1/abc", 1).stop())
+    assert proc.stdin.closed is True
+    assert proc.terminated is True
