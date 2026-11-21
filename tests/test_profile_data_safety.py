@@ -102,16 +102,52 @@ def test_corrupt_json_refuses_to_load_and_leaves_the_file_byte_identical(manager
     assert not profiles_file.with_suffix(".json.tmp").exists()
 
 
-def test_top_level_non_mapping_is_skipped_and_left_untouched(manager_module, caplog):
+@pytest.mark.parametrize("payload", [b'["not", "a", "profile", "map"]', b'"hello"', b"42", b"null"])
+def test_top_level_non_mapping_refuses_to_load(manager_module, payload):
     mgr_mod, profiles_file = manager_module
-    original = b'["not", "a", "profile", "map"]'
+    profiles_file.write_bytes(payload)
+
+    with pytest.raises(ProfileDataError) as exc:
+        mgr_mod.ProfileManager()
+
+    assert str(profiles_file) in str(exc.value)
+    assert "untouched" in str(exc.value)
+    assert profiles_file.read_bytes() == payload
+
+
+def test_all_unreadable_entries_refuse_to_load_and_leave_the_file_unchanged(manager_module):
+    mgr_mod, profiles_file = manager_module
+    profiles_file.write_text(
+        json.dumps(
+            {
+                "alice": {"name": "someone-else"},
+                "bob": {"name": "bob-renamed"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    # Both entries are objects but neither can be registered: names do not
+    # match their keys. Starting empty would overwrite them on the next save.
+    original = profiles_file.read_bytes()
+
+    with pytest.raises(ProfileDataError) as exc:
+        mgr_mod.ProfileManager()
+
+    assert "Cannot read any of the 2 profile entries" in str(exc.value)
+    assert profiles_file.read_bytes() == original
+
+
+def test_registry_with_only_non_object_values_starts_empty(manager_module, caplog):
+    mgr_mod, profiles_file = manager_module
+    original = b'{"schema_version": 2, "note": "no profiles here"}'
     profiles_file.write_bytes(original)
 
     with caplog.at_level(logging.WARNING, logger="profile.manager"):
         pm = mgr_mod.ProfileManager()
 
     assert pm.profiles == {}
-    assert "Ignoring" in caplog.text
+    assert "schema_version" in caplog.text
+    assert "note" in caplog.text
     assert profiles_file.read_bytes() == original
 
 

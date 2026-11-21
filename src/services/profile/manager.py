@@ -69,8 +69,10 @@ class ProfileManager:
         """Load profiles, never silently discarding a readable file.
 
         A file that cannot be parsed at all stops the start: starting with an
-        empty registry would overwrite the user's profiles on the next save. A
-        single malformed entry is skipped so the remaining profiles survive.
+        empty registry would overwrite the user's profiles on the next save. The
+        same applies when the top level is not a mapping or when profiles are
+        present but not one entry can be read. A single malformed entry is
+        skipped so the remaining profiles survive.
         """
         path = pathlib.Path(PROFILES_FILE)
         if not path.exists():
@@ -86,16 +88,16 @@ class ProfileManager:
             ) from e
 
         if not isinstance(data, dict):
-            # Not a profile registry; leave the file alone and start empty. The
-            # save guard below refuses to overwrite it with an empty registry.
-            logger.warning(
-                "Ignoring %s: expected an object mapping profile names to profiles, got %s; "
-                "the file was left untouched",
-                path,
-                type(data).__name__,
+            # Not a profile registry at all (list, string, number, null):
+            # continuing would eventually overwrite it with a new registry.
+            raise ProfileDataError(
+                f"Cannot read profiles from {path}: expected an object mapping profile "
+                f"names to profiles, got {type(data).__name__}. The original file was "
+                "left untouched; fix it or restore a backup, then start again."
             )
-            return
 
+        loaded = 0
+        dict_entries = 0
         for name, p_data in data.items():
             try:
                 if not isinstance(p_data, dict):
@@ -106,6 +108,7 @@ class ProfileManager:
                         type(p_data).__name__,
                     )
                     continue
+                dict_entries += 1
                 if not validate_profile_name(name)[0] or p_data.get("name") != name:
                     logger.warning("Skipping profile with unsafe name: %r", name)
                     continue
@@ -123,8 +126,18 @@ class ProfileManager:
                     "captcha": bool(p_data.get("captcha", False)),
                 }
                 self.profiles[name] = Profile(**clean_data)
+                loaded += 1
             except Exception as e:
                 logger.warning("Skipping unreadable profile %r in %s: %s", name, path, e)
+
+        if dict_entries and not loaded:
+            # Profiles are there, but not one could be read. Starting empty
+            # would let the first new profile overwrite them.
+            raise ProfileDataError(
+                f"Cannot read any of the {dict_entries} profile entries in {path}. "
+                "The original file was left untouched; fix it or restore a backup, "
+                "then start again."
+            )
         logger.info("Loaded %d profiles", len(self.profiles))
 
     def save_profiles(self, *, allow_empty: bool = False) -> None:
