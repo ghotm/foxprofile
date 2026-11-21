@@ -17,10 +17,11 @@ from playwright.async_api import async_playwright
 from src.core import config
 from src.core.config import DATA_DIR, HEADLESS, NOVNC_RESOLUTION, RESTORE_TABS
 from src.models.profile import Profile
-from src.services.browser import control, session
+from src.services.browser import control, novnc, session
 from src.services.browser import display as xvfb
 from src.services.browser.captcha import addons_for
 from src.services.browser.fingerprint import load_or_create
+from src.services.browser.novnc import NovncHandles
 from src.services.browser.ws_launch import WsServer, build_server_options, spawn_server
 from src.services.proxy.geo_check import requests_proxy_url
 from src.utils.proxy_parser import parse_proxy
@@ -247,6 +248,7 @@ async def run_ws(
 
     display = None
     ws_server = None
+    novnc_handles: NovncHandles | None = None
     try:
         # Blocking (up to ~30 s over a slow proxy), so off the event loop.
         ip = await asyncio.to_thread(exit_ip, proxy_str)
@@ -254,7 +256,13 @@ async def run_ws(
         # noVNC watches a real window; the default 1x1 screen only hides one.
         display = VirtualDisplay(screen=NOVNC_RESOLUTION) if profile.novnc else VirtualDisplay()
         virtual_display = display.get()
-        xvfb.record(display.proc.pid, virtual_display)
+        if profile.novnc:
+            novnc_handles = novnc.spawn(virtual_display, NOVNC_RESOLUTION)
+            # The launcher registers this endpoint and the panel links to it.
+            _safe_print(f"NOVNC:{novnc_handles.web_port}:{novnc_handles.token}")
+            xvfb.record(display.proc.pid, virtual_display, extra_pids=novnc_handles.pids)
+        else:
+            xvfb.record(display.proc.pid, virtual_display)
 
         launch_config = {
             "headless": False,
@@ -354,6 +362,8 @@ async def run_ws(
     finally:
         # The node launch server owns the browser: stopping it is what closes
         # the browser and flushes the profile once the last page is gone.
+        if novnc_handles is not None:
+            novnc.stop(novnc_handles)
         if ws_server is not None:
             with contextlib.suppress(Exception):
                 await ws_server.stop()
@@ -369,6 +379,12 @@ async def run_browser(
     timezone: str = "",
     locale: str = "",
 ) -> int:
+    profile = load_profile(profile_name)
+    if profile.novnc and HEADLESS is True:
+        # Headless Firefox has no X display for x11vnc to attach to; only the
+        # virtual display (Xvfb) can be watched.
+        _safe_print("LAUNCH_FAILED: novnc requires HEADLESS=virtual")
+        return 1
     if config.WS_MODE:
         return await run_ws(profile_name, proxy_str, os_type, timezone, locale)
 
@@ -396,6 +412,7 @@ async def run_browser(
     # left an Xvfb behind. Own the display here and stop it however we exit; the
     # record lets the launcher stop it if this process is killed instead.
     display = None
+    novnc_handles: NovncHandles | None = None
     try:
         # Blocking (up to ~30 s over a slow proxy), so off the event loop; inside
         # the try so a dead proxy reports LAUNCH_FAILED like any launch error.
@@ -409,7 +426,16 @@ async def run_browser(
             display = VirtualDisplay()
             launch_config["headless"] = False
             launch_config["virtual_display"] = display.get()
-            xvfb.record(display.proc.pid, launch_config["virtual_display"])
+            if profile.novnc:
+                novnc_handles = novnc.spawn(launch_config["virtual_display"], NOVNC_RESOLUTION)
+                _safe_print(f"NOVNC:{novnc_handles.web_port}:{novnc_handles.token}")
+                xvfb.record(
+                    display.proc.pid,
+                    launch_config["virtual_display"],
+                    extra_pids=novnc_handles.pids,
+                )
+            else:
+                xvfb.record(display.proc.pid, launch_config["virtual_display"])
         async with AsyncCamoufox(**launch_config) as context:
             if not context.pages:
                 await context.new_page()
@@ -475,6 +501,8 @@ async def run_browser(
         _safe_print(f"LAUNCH_FAILED: {type(e).__name__}: {_compact_error(e, 220)}")
         return 1
     finally:
+        if novnc_handles is not None:
+            novnc.stop(novnc_handles)
         if display:
             display.kill()
             xvfb.clear()

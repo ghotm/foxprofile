@@ -33,6 +33,9 @@ logger = get_logger("browser.display")
 
 _PROC = pathlib.Path("/proc")
 _warned_dir = False
+# Only these helpers may be signalled from a record: a PID the runner's helper
+# used can be reused by an unrelated process by the time the cleanup runs.
+_EXTRA_COMMS = frozenset({"x11vnc", "websockify", "openbox"})
 
 
 def _run_dir() -> pathlib.Path | None:
@@ -89,17 +92,39 @@ def _is_recorded_xvfb(pid: int, start: int) -> bool:
         return False
 
 
-def record(xvfb_pid: int, display: str) -> None:
-    """Record the Xvfb this runner started, before anything can kill the runner."""
+def _is_whitelisted(pid: int, start: int, names: frozenset[str]) -> bool:
+    """Whether (pid, start) still runs a process whose comm is in ``names``."""
+    if not _running(pid, start):
+        return False
+    try:
+        return (_PROC / str(pid) / "comm").read_text().strip() in names
+    except OSError:
+        return False
+
+
+def record(xvfb_pid: int, display: str, extra_pids: tuple[int, ...] = ()) -> None:
+    """Record the Xvfb this runner started, before anything can kill the runner.
+
+    ``extra_pids`` are helper processes (x11vnc, websockify) that share the
+    runner's fate: a killed runner cannot stop them, so the launcher stops
+    them from this record. Only their start time is kept, and only processes
+    whose comm is in ``_EXTRA_COMMS`` are ever signalled.
+    """
     run_dir = _run_dir()
     runner = _proc_stat(os.getpid())
     xvfb = _proc_stat(xvfb_pid)
     if run_dir is None or runner is None or xvfb is None:
         return
+    extra = []
+    for pid in extra_pids:
+        info = _proc_stat(pid)
+        if info is not None:
+            extra.append([pid, info[1]])
     data = {
         "runner": [os.getpid(), runner[1]],
         "xvfb": [xvfb_pid, xvfb[1]],
         "display": int(display.lstrip(":")),
+        "extra": extra,
     }
     tmp = run_dir / f".{os.getpid()}.tmp"
     try:
@@ -122,21 +147,23 @@ def _load(path: pathlib.Path) -> dict[str, Any] | None:
         data = json.loads(path.read_text(encoding="utf-8"))
         runner_pid, runner_start = (int(v) for v in data["runner"])
         xvfb_pid, xvfb_start = (int(v) for v in data["xvfb"])
+        extra = []
+        for entry in data.get("extra", ()):
+            pid, start = (int(v) for v in entry)
+            extra.append((pid, start))
         return {
             "runner": (runner_pid, runner_start),
             "xvfb": (xvfb_pid, xvfb_start),
             "display": int(data["display"]),
+            "extra": extra,
         }
     except (OSError, ValueError, TypeError, KeyError):
         return None
 
 
-def _stop(rec: dict[str, Any], grace: float) -> bool:
-    pid, start = rec["xvfb"]
-    if not _is_recorded_xvfb(pid, start):
-        return False
+def _terminate(pid: int, start: int, grace: float) -> None:
+    """SIGTERM, then SIGKILL when the pinned process does not exit in time."""
     with contextlib.suppress(ProcessLookupError, PermissionError):
-        # SIGTERM first: Xvfb then removes its own lock file and socket.
         os.kill(pid, signal.SIGTERM)
         deadline = time.monotonic() + grace
         while _running(pid, start) and time.monotonic() < deadline:
@@ -146,9 +173,23 @@ def _stop(rec: dict[str, Any], grace: float) -> bool:
             deadline = time.monotonic() + 1
             while _running(pid, start) and time.monotonic() < deadline:
                 time.sleep(0.05)
-            if not _running(pid, start):
-                _remove_display_files(rec["display"], pid)
-    return True
+
+
+def _stop(rec: dict[str, Any], grace: float) -> bool:
+    pid, start = rec["xvfb"]
+    stopped = False
+    if _is_recorded_xvfb(pid, start):
+        # SIGTERM first: Xvfb then removes its own lock file and socket.
+        _terminate(pid, start, grace)
+        if not _running(pid, start):
+            _remove_display_files(rec["display"], pid)
+        stopped = True
+    # Helpers are cleaned even when the Xvfb record no longer matches. The
+    # comm whitelist keeps a reused PID from being signalled.
+    for extra_pid, extra_start in rec.get("extra", ()):
+        if _is_whitelisted(extra_pid, extra_start, _EXTRA_COMMS):
+            _terminate(extra_pid, extra_start, grace)
+    return stopped
 
 
 def _remove_display_files(display: int, pid: int) -> None:

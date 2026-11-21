@@ -388,7 +388,9 @@ const I18N = {
     col_profile: "Profile", col_device: "Thiết bị", col_proxy: "Proxy", col_geo: "Timezone · Locale", col_status: "Trạng thái",
     empty_title: "Chưa có profile nào", empty: "Mỗi profile là một danh tính riêng: fingerprint, cookie và proxy của nó. Tạo profile đầu tiên để bắt đầu.",
     no_match_title: "Không tìm thấy profile", no_match: "Không có profile nào khớp “{q}” trong bộ lọc này.", clear_filters: "Xoá bộ lọc",
-    launch: "Mở", stop: "Dừng", view: "Xem màn hình", cookies: "Cookie & fingerprint", edit: "Sửa", delete: "Xoá",
+    launch: "Mở", stop: "Dừng", view: "Xem màn hình", novnc_view: "Xem qua noVNC", cookies: "Cookie & fingerprint", edit: "Sửa", delete: "Xoá",
+    novnc: "noVNC (xem trực tiếp)", novnc_hint: "Cần FOXPROFILE_HEADLESS=virtual (Xvfb).", novnc_restart: "Thay đổi có hiệu lực sau khi khởi động lại profile.",
+    captcha: "Giải CAPTCHA", captcha_hint: "Dùng addon captcha để giải trong trang.",
     stamp_live: "Đang chạy", stamp_starting: "Đang mở", stamp_stopping: "Đang dừng", stamp_failed: "Lỗi", idle: "Đã dừng",
     direct: "Trực tiếp", follow_ip: "Theo IP", no_fp_short: "chưa có fingerprint", no_proxy_short: "không proxy", selected: "Đã chọn {n}", bulk_launch: "Mở", bulk_stop: "Dừng", bulk_delete: "Xoá", clear_sel: "Bỏ chọn",
     select_all: "Chọn tất cả", select_row: "Chọn {name}",
@@ -439,7 +441,9 @@ const I18N = {
     col_profile: "Profile", col_device: "Device", col_proxy: "Proxy", col_geo: "Timezone · Locale", col_status: "Status",
     empty_title: "No profiles yet", empty: "Each profile is its own identity: its fingerprint, cookies and proxy. Create the first one to get started.",
     no_match_title: "No profile found", no_match: "Nothing matches “{q}” in this filter.", clear_filters: "Clear filters",
-    launch: "Launch", stop: "Stop", view: "View screen", cookies: "Cookies & fingerprint", edit: "Edit", delete: "Delete",
+    launch: "Launch", stop: "Stop", view: "View screen", novnc_view: "View over noVNC", cookies: "Cookies & fingerprint", edit: "Edit", delete: "Delete",
+    novnc: "noVNC (live view)", novnc_hint: "Requires FOXPROFILE_HEADLESS=virtual (Xvfb).", novnc_restart: "Changes take effect after the profile restarts.",
+    captcha: "Solve CAPTCHA", captcha_hint: "Use the captcha addon to solve challenges in the page.",
     stamp_live: "Running", stamp_starting: "Starting", stamp_stopping: "Stopping", stamp_failed: "Failed", idle: "Stopped",
     direct: "Direct", follow_ip: "Follows IP", no_fp_short: "no fingerprint yet", no_proxy_short: "no proxy", selected: "{n} selected", bulk_launch: "Launch", bulk_stop: "Stop", bulk_delete: "Delete", clear_sel: "Clear",
     select_all: "Select all", select_row: "Select {name}",
@@ -706,6 +710,7 @@ function row(p) {
     h("div", { class: "c-stamp", role: "cell" }, stamp(p)),
     h("div", { class: "actions", role: "cell" }, main,
       iconBtn("monitor", t("view"), () => openViewer(p.name), "", !on || isBusy),
+      p.novnc ? iconBtn("globe", t("novnc_view"), () => openNovnc(p.name), "", !on || isBusy) : null,
       iconBtn("cookie", t("cookies"), () => openCookies(p), "", on),
       iconBtn("edit", t("edit"), () => openEditor(p)),
       iconBtn("trash", t("delete"), () => removeProfile(p), "danger", on)));
@@ -814,6 +819,15 @@ function openEditor(p) {
     const engineNote = h("div", { class: "note" }, icon("alert", true), h("span", {}, t("engine_note")));
     const syncNote = () => { engineNote.style.display = !p && engine.value === "chrome" ? "" : "none"; };
     engine.onchange = syncNote; syncNote();
+    const flag = (id, checked, label, hint) => {
+      const input = h("input", { type: "checkbox", id });
+      input.checked = checked;
+      return { input, node: h("div", { class: "field" },
+        h("label", { for: id, style: "display:flex;align-items:center;gap:8px;cursor:pointer" }, input, h("span", {}, label)),
+        hint ? h("div", { class: "hint" }, hint) : null) };
+    };
+    const novnc = flag("f-novnc", !!(p && p.novnc), t("novnc"), p ? t("novnc_restart") : t("novnc_hint"));
+    const captcha = flag("f-captcha", !!(p && p.captcha), t("captcha"), t("captcha_hint"));
     const proxy = h("input", { id: "f-proxy", value: p && p.proxy ? p.proxy : "", placeholder: "socks5://user:pass@host:port", autocomplete: "off", class: "data" });
     const tz = h("input", { id: "f-tz", value: p && p.timezone ? p.timezone : "", placeholder: t("tz_hint"), autocomplete: "off", class: "data" });
     const loc = h("input", { id: "f-locale", value: p && p.locale ? p.locale : "", placeholder: t("locale_hint"), autocomplete: "off", class: "data" });
@@ -843,7 +857,8 @@ function openEditor(p) {
       const submitBtn = e.currentTarget.querySelector(".modal-foot .btn-act");
       if (submitBtn) submitBtn.disabled = true;
       const body = { name: name.value.trim(), os_type: os.value, proxy: proxy.value.trim() || null,
-        timezone: tz.value.trim(), locale: loc.value.trim() };
+        timezone: tz.value.trim(), locale: loc.value.trim(),
+        novnc: novnc.input.checked, captcha: captcha.input.checked };
       if (!p) body.engine = engine.value;
       try {
         if (p) { await api("PATCH", `/profiles/${enc(p.name)}`, body); delete fingerprints[p.name]; toast(t("saved")); }
@@ -857,6 +872,7 @@ function openEditor(p) {
         field(t("name"), name),
         h("div", { class: "field-row" }, field(t("engine"), engine, p ? t("engine_locked") : null), field(t("os"), os)),
         engineNote,
+        h("div", { class: "field-row" }, novnc.node, captcha.node),
         field(t("proxy_label"), proxy, t("proxy_hint")),
         h("div", { class: "inline-btns" }, check, checkIp),
         msg,
@@ -1029,6 +1045,11 @@ async function openMcpGuide() {
 // --- Remote viewer -----------------------------------------------------------
 let viewing = null, viewTimer = null, shotUrl = null, shotInFlight = false;
 function page(path) { return `/browser/${enc(viewing)}/page/${path}`; }
+function openNovnc(name) {
+  // The token is the API token; the page injects the profile's own noVNC
+  // token into the WebSocket path, so the two are never the same secret.
+  window.open(`/p/${enc(name)}/vnc?token=${enc(token)}`, "_blank", "noopener");
+}
 async function openViewer(name) {
   viewing = name;
   $("v-name").textContent = name;

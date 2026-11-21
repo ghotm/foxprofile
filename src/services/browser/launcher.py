@@ -94,6 +94,9 @@ class BrowserLauncher:
         self._launch_results: dict[str, _LaunchResult] = {}
         self._busy: set[str] = set()
         self._controls: dict[str, tuple[int, str]] = {}
+        # noVNC endpoint per profile: (websockify port, per-profile token). The
+        # token is never logged; the API's reverse proxy compares it.
+        self._novnc: dict[str, tuple[int, str]] = {}
         # 单端口守门代理：launcher 把每个 profile 的上游 ws 地址注册进去。
         # 容器传入共享实例；单独构造时（测试、UI）自建一个未监听的。
         self._gatekeeper = gatekeeper if gatekeeper is not None else Gatekeeper(config.API_TOKEN)
@@ -126,6 +129,11 @@ class BrowserLauncher:
             return None
         return public_ws_url(profile_name, config.API_TOKEN, host)
 
+    def novnc_endpoint(self, profile_name: str) -> tuple[int, str] | None:
+        """该 profile 的 noVNC 入口 (websockify 端口, token)；不可用时 None。"""
+        with self._lock:
+            return self._novnc.get(profile_name)
+
     def is_locked(self, profile_name: str) -> bool:
         """显式占用或外部客户端已连接时为 True。"""
         with self._lock:
@@ -149,6 +157,7 @@ class BrowserLauncher:
         self._gatekeeper.unregister(profile_name)
         with self._lock:
             self._locks.discard(profile_name)
+            self._novnc.pop(profile_name, None)
 
     def wait_for_launch(self, profile_name: str, timeout: float) -> tuple[bool, str | None]:
         """Block until the latest launch of a profile is ready or has failed.
@@ -378,6 +387,17 @@ class BrowserLauncher:
                     _, port, token = msg.split(":", 2)
                     with self._lock:
                         self._controls[name] = (int(port), token)
+                    continue
+                if msg.startswith("NOVNC:"):
+                    # Also holds a token: never log this line.
+                    try:
+                        _, port, token = msg.split(":", 2)
+                        endpoint = (int(port), token)
+                    except ValueError:
+                        logger.debug("[%s] malformed NOVNC line", name)
+                    else:
+                        with self._lock:
+                            self._novnc[name] = endpoint
                     continue
                 if msg == "BROWSER_STARTED":
                     if ws_url is None and ws_port is not None:

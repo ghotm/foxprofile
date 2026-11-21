@@ -19,6 +19,7 @@ from .routes import (
     page_router,
     profiles_router,
     proxy_router,
+    stream_router,
 )
 from .schemas.common import SuccessResponse
 
@@ -80,6 +81,8 @@ def create_app(container: Container, self_url: str | None = None) -> FastAPI:
     app.include_router(page_router, prefix=API_PREFIX, dependencies=protected)
     app.include_router(proxy_router, prefix=API_PREFIX, dependencies=protected)
     app.include_router(mcp_setup_router, prefix=API_PREFIX, dependencies=protected)
+    # noVNC lives on the root path and authenticates through its query token.
+    app.include_router(stream_router)
     app.router.routes.append(mcp_route)
 
     @app.get(f"{API_PREFIX}/health", response_model=SuccessResponse, tags=["health"])
