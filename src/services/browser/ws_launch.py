@@ -13,6 +13,7 @@ import contextlib
 import json
 import pathlib
 import sys
+from collections import deque
 from collections.abc import Callable
 from typing import Any
 
@@ -24,6 +25,8 @@ _SCRIPT = str(pathlib.Path(__file__).with_name("launch_server.js"))
 _WS_PREFIX = "Websocket endpoint: "
 # Seconds the node side gets to close the browser after stdin is closed.
 _STOP_TIMEOUT = 5.0
+# Post-handshake output lines kept for diagnosing a stop that had to terminate.
+_TAIL_LINES = 20
 
 
 class WsLaunchError(RuntimeError):
@@ -100,10 +103,61 @@ class WsServer:
         self.proc = proc
         self.ws_url = ws_url
         self.port = port
+        self._tail: deque[str] = deque(maxlen=_TAIL_LINES)
+        self._drain: asyncio.Task | None = None
+
+    @property
+    def tail(self) -> list[str]:
+        """The last lines the node side wrote, for diagnosing a failed stop."""
+        return list(self._tail)
+
+    def _start_drain(self) -> None:
+        """Keep stdout drained: a full pipe would block the node side on its next write.
+
+        Browser output never reaches this pipe (the driver collects it), but the
+        node process itself can still log errors and GLib warnings to stderr,
+        which is merged into stdout.
+        """
+        if self.proc.stdout is not None:
+            self._drain = asyncio.create_task(self._drain_output())
+
+    async def _drain_output(self) -> None:
+        try:
+            while True:
+                raw = await self.proc.stdout.readline()
+                if not raw:
+                    return
+                line = raw.decode("utf-8", errors="replace").rstrip()
+                if line:
+                    self._tail.append(line[:400])
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            logger.debug("Launch server output drain error: %s", e)
+
+    async def _finish_drain(self) -> None:
+        task, self._drain = self._drain, None
+        if task is None:
+            return
+        try:
+            await asyncio.wait_for(task, timeout=_STOP_TIMEOUT)
+        except asyncio.CancelledError:
+            task.cancel()
+            with contextlib.suppress(BaseException):
+                await task
+            raise
+        except Exception:
+            task.cancel()
+            with contextlib.suppress(BaseException):
+                await task
+
+    def _tail_text(self) -> str:
+        return " | ".join(self._tail) if self._tail else "none"
 
     async def stop(self) -> None:
         """Close stdin (the node side shuts down on EOF), terminate on timeout."""
         if self.proc.returncode is not None:
+            await self._finish_drain()
             return
         if self.proc.stdin is not None:
             with contextlib.suppress(Exception):
@@ -111,11 +165,16 @@ class WsServer:
         try:
             await asyncio.wait_for(self.proc.wait(), timeout=_STOP_TIMEOUT)
         except asyncio.TimeoutError:
-            logger.warning("Launch server on port %s did not stop; terminating", self.port)
+            logger.warning(
+                "Launch server on port %s did not stop; terminating (last output: %s)",
+                self.port,
+                self._tail_text(),
+            )
             with contextlib.suppress(ProcessLookupError):
                 self.proc.terminate()
             with contextlib.suppress(Exception):
                 await asyncio.wait_for(self.proc.wait(), timeout=_STOP_TIMEOUT)
+        await self._finish_drain()
         logger.info("Launch server stopped (port %s)", self.port)
 
 
@@ -161,10 +220,25 @@ async def spawn_server(
 
     port: int | None = None
     ws_url: str | None = None
+
+    def ready() -> WsServer:
+        assert ws_url is not None and port is not None
+        server = WsServer(proc, ws_url, port)
+        server._start_drain()
+        return server
+
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
     try:
         while True:
+            # One overall deadline: startup warnings must not reset the clock.
+            remaining = deadline - loop.time()
+            if remaining <= 0:
+                raise WsLaunchError(
+                    f"[{profile_name}] launch server reported no endpoint within {timeout}s"
+                )
             try:
-                raw = await asyncio.wait_for(proc.stdout.readline(), timeout=timeout)
+                raw = await asyncio.wait_for(proc.stdout.readline(), timeout=remaining)
             except asyncio.TimeoutError as e:
                 raise WsLaunchError(
                     f"[{profile_name}] launch server reported no endpoint within {timeout}s"
@@ -184,13 +258,13 @@ async def spawn_server(
                 else:
                     _safe_print(f"WS:{port}")
                 if port is not None and ws_url is not None:
-                    return WsServer(proc, ws_url, port)
+                    return ready()
                 continue
             url = parse_ws_line(msg)
             if url:
                 ws_url = url
                 if port is not None:
-                    return WsServer(proc, ws_url, port)
+                    return ready()
                 continue
             if msg.startswith("LAUNCH_FAILED:"):
                 raise WsLaunchError(f"[{profile_name}] {msg}")

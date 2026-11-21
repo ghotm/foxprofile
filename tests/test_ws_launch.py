@@ -107,6 +107,77 @@ def test_spawn_server_reports_launch_failure(tmp_path, monkeypatch):
     asyncio.run(scenario())
 
 
+NOISY_SERVER = """
+import base64, json, sys
+
+opts = json.loads(base64.b64decode(sys.stdin.readline()))
+port = int(opts["env"]["DISPLAY"][1:])
+print("WS:" + str(port))
+print("Websocket endpoint: ws://127.0.0.1:%d/abc" % port)
+sys.stdout.flush()
+for i in range(20000):
+    print("noise %d %s" % (i, "x" * 200))
+print("LAST-LINE")
+sys.stdout.flush()
+sys.stdin.read()  # keep running until the parent closes stdin
+print("STOPPED")
+"""
+
+SPAM_SERVER = """
+import sys, time
+
+while True:
+    print("spam")
+    sys.stdout.flush()
+    time.sleep(0.05)
+"""
+
+
+def test_spawn_server_drains_output_after_handshake(tmp_path, monkeypatch):
+    # Without the background drain the ~4 MB burst fills the pipe buffer: the
+    # fake server blocks on write and never reads stdin, so stop() can only
+    # terminate it. With a drain it exits cleanly (return code 0).
+    script = tmp_path / "noisy_server.py"
+    script.write_text(textwrap.dedent(NOISY_SERVER), encoding="utf-8")
+    monkeypatch.setattr(ws_launch, "_driver_paths", lambda: (sys.executable, str(tmp_path)))
+    monkeypatch.setattr(ws_launch, "_SCRIPT", str(script))
+    opts = build_server_options(base={}, profile_dir=tmp_path, display=":66")
+
+    async def scenario():
+        server = await spawn_server("p1", opts, lambda _line: None)
+        assert server.port == 66
+        await server.stop()
+        assert server.proc.returncode == 0
+        # The tail keeps the last lines, so a failed stop stays diagnosable.
+        assert "LAST-LINE" in server.tail
+
+    asyncio.run(scenario())
+
+
+def test_spawn_server_uses_one_overall_deadline(tmp_path, monkeypatch):
+    # Every spam line used to reset a per-read timer, so a chatty log stream
+    # (GLib/GTK warnings during Firefox startup) could postpone the timeout
+    # forever. The deadline must be measured once, across all reads.
+    script = tmp_path / "spam_server.py"
+    script.write_text(textwrap.dedent(SPAM_SERVER), encoding="utf-8")
+    monkeypatch.setattr(ws_launch, "_driver_paths", lambda: (sys.executable, str(tmp_path)))
+    monkeypatch.setattr(ws_launch, "_SCRIPT", str(script))
+    opts = build_server_options(base={}, profile_dir=tmp_path, display=":1")
+
+    async def scenario():
+        loop = asyncio.get_running_loop()
+        started = loop.time()
+        with pytest.raises(ws_launch.WsLaunchError, match="within 0.3s"):
+            # The outer bound keeps a regression from hanging the suite.
+            await asyncio.wait_for(
+                spawn_server("p1", opts, lambda _line: None, timeout=0.3),
+                timeout=5,
+            )
+        assert loop.time() - started < 5
+
+    asyncio.run(scenario())
+
+
 def test_launch_server_js_reports_launch_failure(tmp_path):
     # End-to-end through the real node driver and launch_server.js: a missing
     # executable fails fast, so this needs no browser and no network.
