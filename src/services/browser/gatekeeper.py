@@ -237,7 +237,12 @@ class Gatekeeper:
     ) -> None:
         upstream_closed = False
         try:
-            async for message in upstream:
+            # Read explicitly: aiohttp's ``__anext__`` turns CLOSE/CLOSING/
+            # CLOSED into StopAsyncIteration, so an ``async for`` would end the
+            # loop without ever showing the close frame and the detach below
+            # would be skipped.
+            while True:
+                message = await upstream.receive()
                 if message.type is web.WSMsgType.TEXT:
                     frame = _decode(message.data)
                     if frame is not None:

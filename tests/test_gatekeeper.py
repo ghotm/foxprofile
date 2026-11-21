@@ -49,10 +49,11 @@ def _context_create(parent, guid):
 class FakeUpstream:
     """A WebSocket server that scripts the frames the gatekeeper relays."""
 
-    def __init__(self, frames_before=(), frames_after=(), binary=None):
+    def __init__(self, frames_before=(), frames_after=(), binary=None, hangup_after_frame=False):
         self.frames_before = list(frames_before)
         self.frames_after = list(frames_after)
         self.binary = binary
+        self.hangup_after_frame = hangup_after_frame
         self.texts = []
         self.binaries = []
         self._sent_after = False
@@ -71,6 +72,10 @@ class FakeUpstream:
                 except ValueError:
                     continue
                 self.texts.append(frame)
+                if self.hangup_after_frame:
+                    # Simulate the runner crashing mid-session: drop the
+                    # upstream socket once a client frame arrives.
+                    return ws
                 if self.frames_after and not self._sent_after:
                     self._sent_after = True
                     for response in self.frames_after:
@@ -364,5 +369,36 @@ def test_start_serves_traffic_and_stop_closes_the_listener():
         with pytest.raises(aiohttp.ClientError):
             async with aiohttp.ClientSession() as session:
                 await session.get(f"http://127.0.0.1:{port}/p/nobody?token=tok")
+
+    run(scenario())
+
+
+def test_upstream_disconnect_closes_clients_and_releases_lock():
+    async def scenario():
+        up = FakeUpstream(frames_before=[_browser_create("b1")], hangup_after_frame=True)
+        up_app = web.Application()
+        up_app.router.add_get("/", up.handler)
+        gk = Gatekeeper(public_token="tok")
+        up_srv, cli = await _start(gk, "alice", up_app)
+
+        first = await cli.ws_connect("/p/alice?token=tok")
+        await _receive_json(first)  # Browser __create__
+        second = await cli.ws_connect("/p/alice?token=tok")
+        await _receive_json(second)
+        assert gk.external_count("alice") == 2
+        assert gk.is_locked("alice") is True
+
+        # A benign frame: relaying it makes the scripted upstream drop its
+        # socket, which is how a crashed runner shows up here.
+        await first.send_json({"id": 100, "guid": "b1", "method": "ping", "params": {}})
+
+        for ws in (first, second):
+            msg = await asyncio.wait_for(ws.receive(), 2)
+            assert msg.type is web.WSMsgType.CLOSE, msg
+        await _wait_for(lambda: gk.external_count("alice") == 0)
+        assert gk.is_locked("alice") is False
+
+        await cli.close()
+        await up_srv.close()
 
     run(scenario())
