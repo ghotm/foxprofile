@@ -1,3 +1,5 @@
+import pytest
+
 from src.services.browser.ws_protocol import GuidRegistry, decide
 
 
@@ -71,8 +73,43 @@ def test_python_snake_api_names_are_recognized():
 
 def test_camel_api_names_are_recognized():
     reg = GuidRegistry()
-    assert decide(_frame(13, "newPage", "Browser.newPage"), reg).kind == "reject"
-    assert decide(_frame(14, "newPage", "BrowserContext.newPage"), reg).kind == "forward"
-    assert decide(_frame(15, "newContext", "Browser.newContext"), reg).kind == "reject"
-    assert decide(_frame(16, "close", "BrowserContext.close"), reg).kind == "reject"
-    assert decide(_frame(17, "close", "Browser.close"), reg).kind == "forge_success"
+    # Playwright lowercases the apiName class for Node clients.
+    assert decide(_frame(13, "newPage", "browser.newPage"), reg).kind == "reject"
+    assert decide(_frame(14, "newPage", "browserContext.newPage"), reg).kind == "forward"
+    assert decide(_frame(15, "newContext", "browser.newContext"), reg).kind == "reject"
+    assert decide(_frame(16, "close", "browserContext.close"), reg).kind == "reject"
+    assert decide(_frame(17, "close", "browser.close"), reg).kind == "forge_success"
+    assert decide(_frame(18, "newContext", "browser._newContextForReuse"), reg).kind == "reject"
+
+
+@pytest.mark.parametrize(
+    ("api_name", "method", "kind"),
+    [
+        ("browser.newContext", "newContext", "reject"),
+        ("browser.newPage", "newPage", "reject"),
+        ("browser._newContextForReuse", "_newContextForReuse", "reject"),
+        ("Browser.new_context", "newContext", "reject"),
+        ("Browser.new_page", "newPage", "reject"),
+        ("AsyncBrowser.new_context", "newContext", "reject"),
+        ("AsyncBrowser.new_page", "newPage", "reject"),
+        ("browser.close", "close", "forge_success"),
+        ("Browser.close", "close", "forge_success"),
+        ("AsyncBrowser.close", "close", "forge_success"),
+        ("browserContext.close", "close", "reject"),
+        ("BrowserContext.close", "close", "reject"),
+        ("AsyncBrowserContext.close", "close", "reject"),
+        # Sanity: page-level and context-level page creation stay allowed.
+        ("browserContext.newPage", "newPage", "forward"),
+        ("BrowserContext.new_page", "newPage", "forward"),
+        ("AsyncPage.close", "close", "forward"),
+    ],
+)
+def test_every_real_api_name_gets_its_decision(api_name, method, kind):
+    # apiName is the second line of defence: the guid was not learned, so only
+    # the name can classify the call.
+    decision = decide(_frame(20, method, api_name), GuidRegistry())
+    assert decision.kind == kind
+    if kind == "reject":
+        assert decision.error_name == "ProfileBusyError"
+    elif kind == "forge_success":
+        assert decision.forged_result == {}

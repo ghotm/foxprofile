@@ -1,8 +1,11 @@
 import asyncio
 import json
 import os
+import pathlib
+import signal
 import sys
 import textwrap
+import time
 
 import pytest
 
@@ -85,6 +88,11 @@ def test_spawn_server_round_trip(tmp_path, monkeypatch, capsys):
         assert server.ws_url == "ws://127.0.0.1:55/abc"
         assert server.port == 55
         assert lines == []
+        # The launch server owns a process group of its own, so a stop can
+        # signal the browser it forked along with node.
+        if hasattr(os, "getpgid"):
+            assert server.proc.pid is not None
+            assert os.getpgid(server.proc.pid) != os.getpgid(0)
         await server.stop()
         assert server.proc.returncode == 0
 
@@ -252,11 +260,13 @@ def test_ws_server_stop_terminates_after_timeout(monkeypatch):
             self.closed = True
 
     class FakeProc:
+        pid = None
         returncode = None
 
         def __init__(self):
             self.stdin = FakeStdin()
             self.terminated = False
+            self.killed = False
 
         async def wait(self):
             await asyncio.sleep(10)
@@ -266,7 +276,111 @@ def test_ws_server_stop_terminates_after_timeout(monkeypatch):
             self.terminated = True
             self.returncode = 0
 
+        def kill(self):
+            self.killed = True
+            self.returncode = -9
+
     proc = FakeProc()
     asyncio.run(ws_launch.WsServer(proc, "ws://127.0.0.1:1/abc", 1).stop())
     assert proc.stdin.closed is True
     assert proc.terminated is True
+
+
+# Ignores SIGTERM and never exits on stdin EOF: only SIGKILL can end it.
+STUBBORN_SERVER = """
+import base64, json, signal, sys, time
+
+signal.signal(signal.SIGTERM, lambda *_: None)
+opts = json.loads(base64.b64decode(sys.stdin.readline()))
+port = int(opts["env"]["DISPLAY"][1:])
+print("WS:" + str(port))
+print("Websocket endpoint: ws://127.0.0.1:%d/abc" % port)
+sys.stdout.flush()
+while True:
+    time.sleep(0.05)
+"""
+
+# Same, plus a child that also ignores SIGTERM: only a process-group signal
+# can take the whole tree down.
+STUBBORN_TREE_SERVER = """
+import base64, json, os, signal, subprocess, sys, time
+
+signal.signal(signal.SIGTERM, lambda *_: None)
+opts = json.loads(base64.b64decode(sys.stdin.readline()))
+port = int(opts["env"]["DISPLAY"][1:])
+child = subprocess.Popen(
+    [sys.executable, "-c", "import signal,time; signal.signal(signal.SIGTERM, lambda *_: None); time.sleep(120)"]
+)
+print("CHILD:" + str(child.pid))
+print("WS:" + str(port))
+print("Websocket endpoint: ws://127.0.0.1:%d/abc" % port)
+sys.stdout.flush()
+os.close(1)
+while True:
+    time.sleep(0.05)
+"""
+
+
+def _stubborn_script(tmp_path, body: str) -> str:
+    script = tmp_path / "stubborn_server.py"
+    script.write_text(textwrap.dedent(body), encoding="utf-8")
+    return str(script)
+
+
+def _process_alive(pid: int) -> bool:
+    """True while ``pid`` runs; a zombie counts as dead (it only needs reaping)."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    try:
+        state = pathlib.Path(f"/proc/{pid}/stat").read_text().rsplit(") ", 1)[1][0]
+    except (OSError, IndexError):
+        return True
+    return state != "Z"
+
+
+@pytest.mark.skipif(not hasattr(signal, "SIGKILL"), reason="needs POSIX signals")
+def test_ws_server_stop_kills_a_server_that_ignores_sigterm(tmp_path, monkeypatch):
+    # A hung browser close used to leave node (and Firefox) alive after the
+    # runner exited: the profile lock then made the next launch fail. stop()
+    # must escalate past SIGTERM to SIGKILL and still return promptly.
+    monkeypatch.setattr(ws_launch, "_STOP_TIMEOUT", 0.2)
+    monkeypatch.setattr(ws_launch, "_driver_paths", lambda: (sys.executable, str(tmp_path)))
+    monkeypatch.setattr(ws_launch, "_SCRIPT", str(_stubborn_script(tmp_path, STUBBORN_SERVER)))
+    opts = build_server_options(base={}, profile_dir=tmp_path, display=":88")
+
+    async def scenario():
+        server = await spawn_server("p1", opts, lambda _line: None)
+        started = asyncio.get_running_loop().time()
+        await asyncio.wait_for(server.stop(), timeout=10)
+        elapsed = asyncio.get_running_loop().time() - started
+        assert server.proc.returncode == -signal.SIGKILL
+        assert elapsed < 5
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.skipif(
+    not pathlib.Path("/proc").is_dir(), reason="needs /proc to tell zombies from live processes"
+)
+def test_ws_server_stop_kills_the_whole_process_group(tmp_path, monkeypatch):
+    monkeypatch.setattr(ws_launch, "_STOP_TIMEOUT", 0.2)
+    monkeypatch.setattr(ws_launch, "_driver_paths", lambda: (sys.executable, str(tmp_path)))
+    monkeypatch.setattr(ws_launch, "_SCRIPT", str(_stubborn_script(tmp_path, STUBBORN_TREE_SERVER)))
+    opts = build_server_options(base={}, profile_dir=tmp_path, display=":89")
+    lines: list[str] = []
+
+    async def scenario():
+        server = await spawn_server("p1", opts, lines.append)
+        child_pid = int(next(line for line in lines if "CHILD:" in line).split(":")[1])
+        assert _process_alive(child_pid)
+        await asyncio.wait_for(server.stop(), timeout=10)
+        deadline = time.monotonic() + 3
+        while _process_alive(child_pid) and time.monotonic() < deadline:
+            await asyncio.sleep(0.05)
+        assert not _process_alive(child_pid)
+
+    asyncio.run(scenario())

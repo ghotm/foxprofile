@@ -83,6 +83,36 @@ def session_ended(page_count: int) -> bool:
     return page_count == 0
 
 
+def watch_session(browser: object, context: object, close_event: asyncio.Event) -> bool:
+    """Install the close hooks, reporting whether the session is still alive.
+
+    Returns False when the browser has already disconnected or the context no
+    longer has an open page. Those closes happened before the listeners existed,
+    so the event they set would never fire and the runner would wait forever.
+    """
+    close_event.clear()
+
+    def on_page_close(_page: object) -> None:
+        # The context disappears with its last page; it cannot be replaced,
+        # only stopped (spike ws6).
+        open_pages = [p for p in context.pages if not p.is_closed()]
+        if session_ended(len(open_pages)):
+            close_event.set()
+
+    def watch(page: object) -> None:
+        page.on("close", on_page_close)
+
+    for page in context.pages:
+        watch(page)
+    context.on("page", watch)
+    context.on("close", lambda: close_event.set())
+    browser.on("disconnected", lambda _browser: close_event.set())
+
+    if not browser.is_connected():
+        return False
+    return any(not page.is_closed() for page in context.pages)
+
+
 async def restore_tabs(context: object, urls: list[str]) -> int:
     """Reopen saved tabs: the first in the existing blank tab, the rest in new ones.
 
@@ -285,7 +315,6 @@ async def run_ws(
             launch_options(**launch_config), profile_dir, virtual_display
         )
         ws_server = await spawn_server(profile_name, options, _safe_print)
-        announce_ws_url(ws_server)
 
         async with async_playwright() as pw:
             browser = await pw.firefox.connect(ws_server.ws_url)
@@ -305,26 +334,24 @@ async def run_ws(
                     _safe_print(f"Restored {restored} tab(s)")
 
             close_event = asyncio.Event()
-
-            def on_page_close(_page: object) -> None:
-                # The context disappears with its last page; it cannot be
-                # replaced, only stopped (spike ws6).
-                open_pages = [p for p in context.pages if not p.is_closed()]
-                if session_ended(len(open_pages)):
-                    close_event.set()
-
-            for page in context.pages:
-                page.on("close", on_page_close)
-            context.on("page", lambda page: page.on("close", on_page_close))
-            context.on("close", lambda: close_event.set())
-            browser.on("disconnected", lambda _browser: close_event.set())
+            if not watch_session(browser, context, close_event):
+                # The session's last page (or the browser itself) went away
+                # while the launch was still setting up: waiting for a close
+                # that already happened would block the runner forever.
+                _safe_print("BROWSER_CLOSED")
+                return 0
 
             control_runner, port, token = await control.serve(
                 context, initial_page=own_page, captcha=profile.captcha
             )
+            _safe_print(f"CONTROL:{port}:{token}")
+            # Only now is the URL safe to publish: the launcher registers it in
+            # the gatekeeper and external clients may connect the moment they
+            # see it. Before the listeners above, such a client could close the
+            # last page and the runner would never notice.
+            announce_ws_url(ws_server)
             # CONTROL must precede BROWSER_STARTED: the launcher reports the
             # profile ready on BROWSER_STARTED and callers may control it at once.
-            _safe_print(f"CONTROL:{port}:{token}")
             _safe_print("BROWSER_STARTED")
 
             snapshot_task = (

@@ -11,7 +11,9 @@ import asyncio
 import base64
 import contextlib
 import json
+import os
 import pathlib
+import signal
 import sys
 from collections import deque
 from collections.abc import Callable
@@ -25,6 +27,9 @@ _SCRIPT = str(pathlib.Path(__file__).with_name("launch_server.js"))
 _WS_PREFIX = "Websocket endpoint: "
 # Seconds the node side gets to close the browser after stdin is closed.
 _STOP_TIMEOUT = 5.0
+# Shorter per-step wait while aborting a server that never became usable: it
+# has no browser to flush, and the runner is on its error path already.
+_ABORT_TIMEOUT = 1.0
 # Post-handshake output lines kept for diagnosing a stop that had to terminate.
 _TAIL_LINES = 20
 
@@ -96,6 +101,36 @@ def node_executable() -> str:
     return _driver_paths()[0]
 
 
+def _signal_process(proc: Any, sig: int) -> None:
+    """Send ``sig`` to the launch server's whole process group.
+
+    The launch server starts its own session, so the browser (and any helper it
+    forked) lives in the same process group. Signalling only the node pid would
+    leave an orphaned browser holding the profile's lock after the runner exits.
+    The group can already be gone while the node process lingers long enough to
+    be reported; fall back to the single pid, which then fails harmlessly.
+    """
+    pid = getattr(proc, "pid", None)
+    killpg = getattr(os, "killpg", None)
+    if pid and killpg is not None:
+        try:
+            killpg(os.getpgid(pid), sig)
+            return
+        except (ProcessLookupError, PermissionError, OSError) as e:
+            logger.debug("Could not signal the launch server's process group: %s", e)
+    try:
+        proc.send_signal(sig)
+        return
+    except ProcessLookupError:
+        return
+    except (AttributeError, NotImplementedError):
+        pass
+    # Minimal stand-ins used by older tests expose only terminate/kill.
+    fallback = proc.terminate if sig == signal.SIGTERM else proc.kill
+    with contextlib.suppress(ProcessLookupError, AttributeError):
+        fallback()
+
+
 class WsServer:
     """A running node launch server and the endpoint it announced."""
 
@@ -154,41 +189,84 @@ class WsServer:
     def _tail_text(self) -> str:
         return " | ".join(self._tail) if self._tail else "none"
 
+    async def _wait_exit(self, timeout: float) -> bool:
+        return await _wait_exit(self.proc, timeout)
+
     async def stop(self) -> None:
-        """Close stdin (the node side shuts down on EOF), terminate on timeout."""
+        """Stop the launch server, escalating to SIGKILL when it will not exit.
+
+        Closing stdin is the graceful path: the node side closes the browser
+        (flushing the profile) and exits. A hung browser must not keep the
+        runner alive after it stops tracking the profile, so the timeout chain
+        ends with SIGKILL to the whole process group: an orphaned node or
+        browser would keep the profile's lock and make the next launch fail.
+        """
         if self.proc.returncode is not None:
             await self._finish_drain()
             return
         if self.proc.stdin is not None:
             with contextlib.suppress(Exception):
                 self.proc.stdin.close()
-        try:
-            await asyncio.wait_for(self.proc.wait(), timeout=_STOP_TIMEOUT)
-        except asyncio.TimeoutError:
+        stopped = await self._wait_exit(_STOP_TIMEOUT)
+        if not stopped:
             logger.warning(
-                "Launch server on port %s did not stop; terminating (last output: %s)",
+                "Launch server on port %s did not stop on stdin EOF; terminating (last output: %s)",
                 self.port,
                 self._tail_text(),
             )
-            with contextlib.suppress(ProcessLookupError):
-                self.proc.terminate()
-            with contextlib.suppress(Exception):
-                await asyncio.wait_for(self.proc.wait(), timeout=_STOP_TIMEOUT)
+            _signal_process(self.proc, signal.SIGTERM)
+            stopped = await self._wait_exit(_STOP_TIMEOUT)
+        if not stopped:
+            logger.warning(
+                "Launch server on port %s ignored SIGTERM; killing its process group "
+                "(last output: %s)",
+                self.port,
+                self._tail_text(),
+            )
+            _signal_process(self.proc, signal.SIGKILL)
+            stopped = await self._wait_exit(_STOP_TIMEOUT)
+        if not stopped:
+            # Do not block the runner on a process the kernel cannot reap (e.g.
+            # stuck in uninterruptible I/O); report it instead of waiting forever.
+            logger.error(
+                "Launch server on port %s is still running after SIGKILL; leaving it "
+                "to the OS (last output: %s)",
+                self.port,
+                self._tail_text(),
+            )
         await self._finish_drain()
-        logger.info("Launch server stopped (port %s)", self.port)
+        if stopped:
+            logger.info("Launch server stopped (port %s)", self.port)
+
+
+async def _wait_exit(proc: asyncio.subprocess.Process, timeout: float) -> bool:
+    """Wait up to ``timeout`` for the process to exit; True when it did."""
+    try:
+        await asyncio.wait_for(proc.wait(), timeout=timeout)
+        return True
+    except asyncio.TimeoutError:
+        return False
 
 
 async def _abort(proc: asyncio.subprocess.Process) -> None:
-    """Best-effort cleanup of a launch server that never became usable."""
-    if proc.stdin is not None:
-        with contextlib.suppress(Exception):
-            proc.stdin.close()
-    if proc.returncode is not None:
-        return
-    with contextlib.suppress(ProcessLookupError):
-        proc.terminate()
-    with contextlib.suppress(Exception):
-        await asyncio.wait_for(proc.wait(), timeout=_STOP_TIMEOUT)
+    """Best-effort cleanup of a launch server that never became usable.
+
+    Runs while the caller's exception propagates, often under cancellation:
+    an already cancelled task must not have every wait_for inside here fail
+    immediately, so shield each step and honour the cancellation afterwards.
+    """
+    with contextlib.suppress(asyncio.CancelledError):
+        if proc.stdin is not None:
+            with contextlib.suppress(Exception):
+                proc.stdin.close()
+        if proc.returncode is not None:
+            return
+        _signal_process(proc, signal.SIGTERM)
+        if await asyncio.shield(_wait_exit(proc, _ABORT_TIMEOUT)):
+            return
+        _signal_process(proc, signal.SIGKILL)
+        if not await asyncio.shield(_wait_exit(proc, _ABORT_TIMEOUT)):
+            logger.error("Launch server did not exit after SIGKILL")
 
 
 async def spawn_server(
@@ -210,6 +288,9 @@ async def spawn_server(
         stdin=asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.STDOUT,
+        # Own process group: stopping the launch server can then signal the
+        # browser it forked as well, instead of leaving it orphaned.
+        start_new_session=True,
     )
     if proc.stdin is None or proc.stdout is None:
         await _abort(proc)

@@ -1,8 +1,17 @@
+import asyncio
 import sys
 import types
 
+import pytest
+
 from src.models.profile import Profile
-from src.services.browser.runner import humanize_browser, own_page_index, session_ended
+from src.services.browser import runner
+from src.services.browser.runner import (
+    announce_ws_url,
+    humanize_browser,
+    own_page_index,
+    session_ended,
+)
 
 
 def test_own_page_is_created_when_context_empty():
@@ -50,8 +59,6 @@ def test_full_ws_url_is_reported(capsys):
     # path carries a uuid, so the runner forwards the whole URL.
     from urllib.parse import urlsplit
 
-    from src.services.browser.runner import announce_ws_url
-
     class FakeServer:
         ws_url = "ws://[::1]:45123/0123456789abcdef"
 
@@ -67,3 +74,179 @@ def test_full_ws_url_is_reported(capsys):
         expected.path,
     )
     assert reported.scheme == expected.scheme
+
+
+class _FakePage:
+    def __init__(self, closed: bool = False):
+        self._closed = closed
+        self.handlers: dict[str, object] = {}
+
+    def is_closed(self) -> bool:
+        return self._closed
+
+    def on(self, event, callback) -> None:
+        self.handlers[event] = callback
+
+
+class _FakeContext:
+    def __init__(self, pages: list[_FakePage]):
+        self.pages = pages
+        self.handlers: dict[str, object] = {}
+
+    def on(self, event, callback) -> None:
+        self.handlers[event] = callback
+
+    async def new_page(self) -> _FakePage:
+        page = _FakePage()
+        self.pages.append(page)
+        return page
+
+
+class _FakeBrowser:
+    def __init__(self, connected: bool = True, pages: list[_FakePage] | None = None):
+        self._connected = connected
+        self.handlers: dict[str, object] = {}
+        self.contexts = [_FakeContext(pages or [])]
+
+    def is_connected(self) -> bool:
+        return self._connected
+
+    def on(self, event, callback) -> None:
+        self.handlers[event] = callback
+
+
+class _FakeFirefox:
+    def __init__(self, browser: _FakeBrowser):
+        self._browser = browser
+
+    async def connect(self, _url: str) -> _FakeBrowser:
+        return self._browser
+
+
+class _FakePlaywright:
+    def __init__(self, browser: _FakeBrowser):
+        self.firefox = _FakeFirefox(browser)
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
+
+
+class _FakeControlRunner:
+    async def cleanup(self) -> None:
+        return None
+
+
+class _FakeWsServer:
+    ws_url = "ws://127.0.0.1:9999/abc"
+    port = 9999
+
+    def __init__(self):
+        self.stopped = False
+
+    async def stop(self) -> None:
+        self.stopped = True
+
+
+class _FakeDisplay:
+    def __init__(self, *_args, **_kwargs):
+        self.proc = types.SimpleNamespace(pid=4242)
+        self.killed = False
+
+    def get(self) -> str:
+        return ":99"
+
+    def kill(self) -> None:
+        self.killed = True
+
+
+def _patch_run_ws(monkeypatch, browser: _FakeBrowser):
+    monkeypatch.setattr(runner, "load_profile", lambda name: Profile(name=name))
+    monkeypatch.setattr(runner, "exit_ip", lambda _proxy: "203.0.113.7")
+    monkeypatch.setattr(runner.xvfb, "sweep_stale", lambda: None)
+    monkeypatch.setattr(runner.xvfb, "record", lambda *_a, **_k: None)
+    monkeypatch.setattr(runner.xvfb, "clear", lambda: None)
+    monkeypatch.setattr(runner, "VirtualDisplay", _FakeDisplay)
+    monkeypatch.setattr(runner, "launch_options", lambda **_kwargs: {})
+    monkeypatch.setattr(runner, "build_server_options", lambda *_a, **_k: {})
+    monkeypatch.setattr(runner, "load_or_create", lambda *_a, **_k: {})
+    monkeypatch.setattr(runner, "addons_for", lambda _profile: [])
+    monkeypatch.setattr(runner, "stable_locale", lambda *_a, **_k: "en-US")
+    monkeypatch.setattr(runner, "pin_geoip_locale", lambda _locale: None)
+    monkeypatch.setattr(runner, "parse_proxy", lambda _proxy: None)
+    monkeypatch.setattr(runner, "humanize_browser", lambda *_a, **_k: None)
+    monkeypatch.setattr(runner.session, "load", lambda *_a, **_k: [])
+    monkeypatch.setattr(runner.session, "save", lambda *_a, **_k: True)
+    monkeypatch.setattr(runner, "async_playwright", lambda: _FakePlaywright(browser))
+    server = _FakeWsServer()
+
+    async def fake_spawn(*_args, **_kwargs):
+        return server
+
+    monkeypatch.setattr(runner, "spawn_server", fake_spawn)
+    return server
+
+
+def test_ws_url_is_published_after_hooks_and_control(monkeypatch, capsys):
+    # The launcher registers the URL in the gatekeeper the moment it appears,
+    # so external clients can connect and close the last page right away. The
+    # close listeners and the control server must exist by then, and the URL
+    # must still precede BROWSER_STARTED (the readiness signal).
+    page = _FakePage()
+    browser = _FakeBrowser(pages=[page])
+
+    async def fake_serve(context, initial_page=None, captcha=False):
+        # Ends the session once the runner is listening, so the wait returns.
+        asyncio.get_running_loop().call_soon(context.handlers["close"])
+        return _FakeControlRunner(), 4321, "tok"
+
+    monkeypatch.setattr(runner.control, "serve", fake_serve)
+    server = _patch_run_ws(monkeypatch, browser)
+
+    assert asyncio.run(asyncio.wait_for(runner.run_ws("p", "", "windows"), timeout=5)) == 0
+    assert server.stopped is True
+
+    labels = [line.split(":", 1)[0] for line in capsys.readouterr().out.splitlines()]
+    assert labels.index("CONTROL") < labels.index("WSURL") < labels.index("BROWSER_STARTED")
+    assert "CONTROL" in labels and "BROWSER_CLOSED" in labels
+
+
+@pytest.mark.parametrize(
+    "browser",
+    [
+        pytest.param(_FakeBrowser(connected=False, pages=[_FakePage()]), id="disconnected"),
+        pytest.param(_FakeBrowser(connected=True, pages=[_FakePage(closed=True)]), id="no-pages"),
+    ],
+)
+def test_an_already_ended_session_reports_closed_without_waiting(monkeypatch, capsys, browser):
+    # The close happened before the listeners were attached, so its event would
+    # never fire: entering asyncio.wait here would hang the runner forever.
+    def no_control(*_args, **_kwargs):
+        raise AssertionError("control must not start for a session that already ended")
+
+    monkeypatch.setattr(runner.control, "serve", no_control)
+    server = _patch_run_ws(monkeypatch, browser)
+
+    rc = asyncio.run(asyncio.wait_for(runner.run_ws("p", "", "windows"), timeout=5))
+    assert rc == 0
+    assert server.stopped is True
+
+    labels = [line.split(":", 1)[0] for line in capsys.readouterr().out.splitlines()]
+    assert "BROWSER_CLOSED" in labels
+    assert "CONTROL" not in labels
+    assert "WSURL" not in labels
+    assert "BROWSER_STARTED" not in labels
+
+
+def test_watch_session_installs_hooks_even_when_the_browser_is_gone():
+    event = asyncio.Event()
+    browser = _FakeBrowser(connected=False, pages=[_FakePage()])
+    context = browser.contexts[0]
+
+    assert runner.watch_session(browser, context, event) is False
+    # A late close still reaches the runner instead of being lost.
+    assert "disconnected" in browser.handlers
+    assert "close" in context.handlers
+    assert context.pages[0].handlers.get("close") is not None

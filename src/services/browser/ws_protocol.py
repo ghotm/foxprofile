@@ -11,8 +11,8 @@ the shared server keeps running.
 Objects are addressed by opaque guids, so the type behind a guid is learned
 from the ``__create__`` / ``__dispose__`` events Playwright sends.
 ``metadata.apiName`` names the same operation even when the guid is unknown;
-its spelling follows the client, so Python sends ``Browser.new_page`` while
-Node sends ``Browser.newPage``, and both are recognized.
+its spelling follows the client, so Node sends ``browser.newPage`` (Playwright
+lowercases the class) while Python sends ``AsyncBrowser.new_page``.
 """
 
 from __future__ import annotations
@@ -26,17 +26,28 @@ BUSY_ERROR_NAME = "ProfileBusyError"
 DecisionKind = Literal["forward", "reject", "forge_success"]
 
 _LEARNED_TYPES = frozenset({"Browser", "BrowserContext", "Page"})
-# Calls that create a browser context. ``newPage`` on a Browser creates one
-# implicitly, so it is guarded as well. apiName follows the client's method
-# spelling: Python clients send ``Browser.new_page``, Node clients
-# ``Browser.newPage``, so both forms are listed.
-_CONTEXT_APIS = (
-    "Browser.newContext",
-    "Browser.new_context",
-    "Browser.newPage",
-    "Browser.new_page",
+# Calls that create a browser context, spelled exactly as each client sends
+# them. Playwright lowercases the first letter of the apiName's class for Node
+# clients (``browser.newPage``, ``browserContext.close``), while Python sends
+# ``Browser.new_page`` / ``AsyncBrowser.new_page``. ``newPage`` on a Browser
+# creates a context implicitly, so it is guarded as well. Matching is exact:
+# a substring test would also catch ``browserContext.newPage``.
+_CONTEXT_APIS = frozenset(
+    {
+        "browser.newContext",
+        "browser.newPage",
+        "browser._newContextForReuse",
+        "Browser.new_context",
+        "Browser.new_page",
+        "AsyncBrowser.new_context",
+        "AsyncBrowser.new_page",
+    }
 )
-_CONTEXT_METHODS = frozenset({"newContext", "newPage", "newContextFromNewPage"})
+_BROWSER_CLOSES = frozenset({"browser.close", "Browser.close", "AsyncBrowser.close"})
+_CONTEXT_CLOSES = frozenset(
+    {"browserContext.close", "BrowserContext.close", "AsyncBrowserContext.close"}
+)
+_CONTEXT_METHODS = frozenset({"newContext", "newPage", "_newContextForReuse"})
 
 
 @dataclass(frozen=True)
@@ -97,11 +108,11 @@ def _forge_success() -> Decision:
 def decide(message: dict[str, Any], registry: GuidRegistry) -> Decision:
     """Classify one client frame as forward, reject, or forge_success."""
     api_name = _api_name(message)
-    if any(api in api_name for api in _CONTEXT_APIS):
+    if api_name in _CONTEXT_APIS:
         return _reject()
-    if "Browser.close" in api_name:
+    if api_name in _BROWSER_CLOSES:
         return _forge_success()
-    if "BrowserContext.close" in api_name:
+    if api_name in _CONTEXT_CLOSES:
         return _reject()
 
     method = message.get("method")
