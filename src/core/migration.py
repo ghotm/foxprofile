@@ -9,7 +9,9 @@ older FoxProfile must keep working. Two small JSON files sit next to
   would be loaded as a profile called ``schema_version``.
 * ``runtime.json`` — the runtime that last opened the data (Python, Camoufox and
   Playwright versions). When a new image changes one of them, the profiles are
-  backed up and the server refuses to start instead of touching user data.
+  backed up once, a ``runtime-mismatch`` marker is written next to it, and the
+  server refuses to start instead of touching user data. The marker keeps a
+  restarting container from making a fresh copy on every attempt.
 
 Nothing here deletes a profile directory. The only destructive work is the
 startup cleanup of stale Xvfb/helper records in the temp directory, which is
@@ -41,6 +43,12 @@ PROFILE_FLAG_DEFAULTS: dict[str, bool] = {"novnc": False, "captcha": False}
 VERSION_FILE_NAME = "schema_version.json"
 RUNTIME_FILE_NAME = "runtime.json"
 BACKUP_DIR_NAME = "backups"
+
+# Written next to ``runtime.json`` before an incompatible start backs the
+# profiles up. The container restarts on its own (``restart: unless-stopped``),
+# so without it every restart would copy the whole data directory again until
+# the volume fills up.
+RUNTIME_MISMATCH_FILE_NAME = "runtime-mismatch"
 
 # Left behind by a gatekeeper build that recorded its bound port. This one does
 # not write such a file any more, so the cleanup is a no-op unless an old
@@ -263,21 +271,47 @@ def check_runtime_and_backup(
     backup_dir: str | pathlib.Path,
     stamp: str | None = None,
 ) -> str | None:
-    """Check the runtime; when it changed, back the profiles up and return why.
+    """Check the runtime; when it changed, back the profiles up once and return why.
 
     The caller is expected to refuse to start on a non-None result. The backup
     is made before the error reaches the user, and no profile directory is
-    removed or recreated.
+    removed or recreated. A marker file records that the backup was already
+    taken, so a supervisor that restarts the container does not copy the whole
+    data directory again on every attempt. A compatible start removes the
+    marker.
     """
     reason = check_runtime(runtime_file, current)
+    marker = pathlib.Path(runtime_file).with_name(RUNTIME_MISMATCH_FILE_NAME)
     if reason is None:
+        with contextlib.suppress(OSError):
+            marker.unlink()
         return None
+    if marker.exists():
+        message = (
+            f"{reason}. The profiles were already backed up to {backup_dir} by an earlier "
+            f"start; refusing to start without copying them again. Review the backup, then "
+            f"delete {marker} to allow a fresh one."
+        )
+        logger.error("%s", message)
+        return message
+    # Write the marker first: a crash in the middle of the copy must not lead to
+    # another full copy on the next restart.
+    try:
+        _write_json(marker, {"reason": reason, "profile_backup_dir": str(backup_dir)})
+    except OSError as e:
+        message = (
+            f"{reason}. Cannot write {marker} ({e}), so the profiles were not backed up. "
+            f"Refusing to start."
+        )
+        logger.error("%s", message)
+        return message
     stamp = stamp or datetime.now().strftime("%Y%m%d-%H%M%S")
     try:
         destination = backup_profile_dirs(data_dir, backup_dir, stamp)
     except (OSError, ValueError) as e:
         message = (
-            f"{reason}. Backing the profiles up to {backup_dir} failed: {e}. Refusing to start."
+            f"{reason}. Backing the profiles up to {backup_dir} failed: {e}. Refusing to start. "
+            f"Fix the problem, then delete {marker} to retry the backup."
         )
         logger.error("%s", message)
         return message

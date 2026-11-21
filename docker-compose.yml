@@ -19,6 +19,16 @@ services:
       FOXPROFILE_API_TOKEN: "${FOXPROFILE_API_TOKEN:?set FOXPROFILE_API_TOKEN to at least 24 characters}"
       # Optional: public host clients should use in WS/noVNC URLs.
       FOXPROFILE_PUBLIC_WS_HOST: "${FOXPROFILE_PUBLIC_WS_HOST:-}"
+      # Shared WebSocket port inside the container (host mapping above).
+      FOXPROFILE_WS_PORT: "${FOXPROFILE_WS_PORT:-9300}"
+      # Xvfb screen size for profiles with noVNC enabled.
+      FOXPROFILE_NOVNC_RESOLUTION: "${FOXPROFILE_NOVNC_RESOLUTION:-1280x800x24}"
+      # 2Captcha key for reCAPTCHA v2/v3 and CutCaptcha; empty disables solving.
+      FOXPROFILE_TWOCAPTCHA_API_KEY: "${FOXPROFILE_TWOCAPTCHA_API_KEY:-}"
+      # UI language: en or vi. The panel reads FOXPROFILE_LANG (see README),
+      # so FOXPROFILE_LANGUAGE would be silently ignored and is not passed.
+      FOXPROFILE_LANG: "${FOXPROFILE_LANG:-en}"
+      FOXPROFILE_LOG_LEVEL: "${FOXPROFILE_LOG_LEVEL:-INFO}"
       # Optional: match the host user that owns ./data.
       PUID: "${PUID:-1000}"
       PGID: "${PGID:-1000}"

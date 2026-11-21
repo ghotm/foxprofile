@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from src.core.migration import (
+    RUNTIME_MISMATCH_FILE_NAME,
     backup_profile_dirs,
     check_runtime,
     check_runtime_and_backup,
@@ -275,6 +276,53 @@ def test_compatible_runtime_does_not_back_up(tmp_path):
 
     assert reason is None
     assert not (tmp_path / "backups").exists()
+
+
+def test_incompatible_runtime_backs_up_only_once_across_restarts(tmp_path):
+    data_dir = tmp_path / "camoufox_data"
+    (data_dir / "alice").mkdir(parents=True)
+    (data_dir / "alice" / "x.txt").write_text("data", encoding="utf-8")
+    runtime = tmp_path / "runtime.json"
+    _write_json(runtime, {"schema_version": 2, "camoufox": "0.5.7"})
+    backups = tmp_path / "backups"
+    current = {"schema_version": 2, "camoufox": "0.5.9"}
+    marker = tmp_path / RUNTIME_MISMATCH_FILE_NAME
+
+    first = check_runtime_and_backup(
+        runtime, current, data_dir=data_dir, backup_dir=backups, stamp="first"
+    )
+
+    assert first is not None
+    assert marker.exists()
+    assert (backups / "camoufox_data-first" / "alice" / "x.txt").is_file()
+
+    # A composing supervisor restarts the container: the marker must stop a
+    # second full copy, which would fill the volume on every loop.
+    second = check_runtime_and_backup(
+        runtime, current, data_dir=data_dir, backup_dir=backups, stamp="second"
+    )
+
+    assert second is not None
+    assert "already backed up" in second
+    assert sorted(p.name for p in backups.iterdir()) == ["camoufox_data-first"]
+
+
+def test_compatible_runtime_clears_the_mismatch_marker(tmp_path):
+    data_dir = tmp_path / "camoufox_data"
+    data_dir.mkdir()
+    runtime = tmp_path / "runtime.json"
+    marker = tmp_path / RUNTIME_MISMATCH_FILE_NAME
+    marker.write_text("{}", encoding="utf-8")
+
+    reason = check_runtime_and_backup(
+        runtime,
+        {"schema_version": 2, "camoufox": "0.5.9"},
+        data_dir=data_dir,
+        backup_dir=tmp_path / "backups",
+    )
+
+    assert reason is None
+    assert not marker.exists()
 
 
 def test_backup_profile_dirs_copies_the_tree(tmp_path):

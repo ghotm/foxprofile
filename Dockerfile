@@ -2,7 +2,9 @@
 # Xvfb and the per-profile noVNC helpers. Persistent state lives in /data.
 #
 # Build with `docker compose build`; the entrypoint drops to the `fox` user.
-FROM python:3.12-slim
+# The distribution is pinned so the Debian package names below stay stable;
+# `python:3.12-slim` would follow trixie and rename several of them (t64).
+FROM python:3.12-slim-bookworm
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
@@ -18,6 +20,11 @@ ENV PYTHONUNBUFFERED=1 \
 # Xvfb/noVNC stack, the GTK/DBus/audio libraries Firefox links against, and
 # gosu for the entrypoint. Chromium is NOT installed from apt: the Chrome engine
 # downloads fingerprint-chromium at run time into XDG_CACHE_HOME.
+#
+# The shared libraries are the ones Camoufox's own CI container installs.
+# libx11-xcb1 and libxtst6 are NOT pulled in by libgtk-3-0's dependencies, but
+# libxul records libX11-xcb.so.1 and libXtst.so.6 as NEEDED, so without them the
+# browser dies on launch with "cannot open shared object file".
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         xvfb \
@@ -34,6 +41,15 @@ RUN apt-get update \
         libdbus-glib-1-2 \
         libxt6 \
         libasound2 \
+        libx11-xcb1 \
+        libxtst6 \
+        libxi6 \
+        libxrandr2 \
+        libdbus-1-3 \
+        libpci3 \
+        libegl1 \
+        libgl1 \
+        libgl1-mesa-dri \
     && rm -rf /var/lib/apt/lists/*
 
 # Fixed runtime user; the entrypoint renumbers it from PUID/PGID at start.

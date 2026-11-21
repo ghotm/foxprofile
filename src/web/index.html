@@ -400,6 +400,7 @@ const I18N = {
     bad_token: "Token không đúng", create: "Tạo profile", edit_title: "Sửa profile", edit_sub: "Đang sửa {name}", create_sub: "Một profile là một danh tính: thiết bị, proxy và vị trí riêng.",
     name: "Tên profile", os: "Hệ điều hành", engine: "Engine",
     engine_camoufox: "Camoufox (Firefox)", engine_chrome: "Chrome (Chromium)", engine_locked: "Engine không đổi được sau khi tạo.",
+    chrome_flags_unavailable: "Không khả dụng cho hồ sơ Chrome.",
     engine_note: "Engine Chromium (fingerprint-chromium). Lần đầu dùng sẽ tự tải về máy chạy FoxProfile (~150 MB). Nên chọn đúng hệ điều hành của máy đó, chọn hệ khác sẽ lộ font. Không đổi được engine sau khi tạo.",
     proxy_label: "Proxy", proxy_hint: "user:pass@host:port, host:port:user:pass, hoặc socks5://... Để trống = kết nối trực tiếp.",
     check_proxy: "Kiểm tra proxy", cancel: "Huỷ", save: "Lưu thay đổi", checking: "Đang kiểm tra...",
@@ -453,6 +454,7 @@ const I18N = {
     bad_token: "Invalid token", create: "Create profile", edit_title: "Edit profile", edit_sub: "Editing {name}", create_sub: "A profile is an identity: its own device, proxy and location.",
     name: "Profile name", os: "Operating system", engine: "Engine",
     engine_camoufox: "Camoufox (Firefox)", engine_chrome: "Chrome (Chromium)", engine_locked: "The engine cannot be changed after creation.",
+    chrome_flags_unavailable: "Not available for Chrome profiles.",
     engine_note: "Chromium engine (fingerprint-chromium). It is downloaded automatically to the FoxProfile machine the first time (~150 MB). Pick that machine's OS: other OSes leak its fonts. The engine cannot be changed later.",
     proxy_label: "Proxy", proxy_hint: "user:pass@host:port, host:port:user:pass, or socks5://... Blank = direct connection.",
     check_proxy: "Check proxy", cancel: "Cancel", save: "Save changes", checking: "Checking...",
@@ -828,6 +830,17 @@ function openEditor(p) {
     };
     const novnc = flag("f-novnc", !!(p && p.novnc), t("novnc"), p ? t("novnc_restart") : t("novnc_hint"));
     const captcha = flag("f-captcha", !!(p && p.captcha), t("captcha"), t("captcha_hint"));
+    // The server rejects both flags on Chrome profiles (400 engine_not_supported).
+    // Keep the switches in place so the layout does not jump, but disable them.
+    const chromeFlagsNote = h("div", { class: "hint" }, t("chrome_flags_unavailable"));
+    const syncEngineFlags = () => {
+      const chrome = engine.value === "chrome";
+      novnc.input.disabled = chrome;
+      captcha.input.disabled = chrome;
+      chromeFlagsNote.style.display = chrome ? "" : "none";
+    };
+    engine.addEventListener("change", syncEngineFlags);
+    syncEngineFlags();
     const proxy = h("input", { id: "f-proxy", value: p && p.proxy ? p.proxy : "", placeholder: "socks5://user:pass@host:port", autocomplete: "off", class: "data" });
     const tz = h("input", { id: "f-tz", value: p && p.timezone ? p.timezone : "", placeholder: t("tz_hint"), autocomplete: "off", class: "data" });
     const loc = h("input", { id: "f-locale", value: p && p.locale ? p.locale : "", placeholder: t("locale_hint"), autocomplete: "off", class: "data" });
@@ -856,9 +869,10 @@ function openEditor(p) {
       say("", "");
       const submitBtn = e.currentTarget.querySelector(".modal-foot .btn-act");
       if (submitBtn) submitBtn.disabled = true;
+      const chromeProfile = engine.value === "chrome";
       const body = { name: name.value.trim(), os_type: os.value, proxy: proxy.value.trim() || null,
         timezone: tz.value.trim(), locale: loc.value.trim(),
-        novnc: novnc.input.checked, captcha: captcha.input.checked };
+        novnc: !chromeProfile && novnc.input.checked, captcha: !chromeProfile && captcha.input.checked };
       if (!p) body.engine = engine.value;
       try {
         if (p) { await api("PATCH", `/profiles/${enc(p.name)}`, body); delete fingerprints[p.name]; toast(t("saved")); }
@@ -873,6 +887,7 @@ function openEditor(p) {
         h("div", { class: "field-row" }, field(t("engine"), engine, p ? t("engine_locked") : null), field(t("os"), os)),
         engineNote,
         h("div", { class: "field-row" }, novnc.node, captcha.node),
+        chromeFlagsNote,
         field(t("proxy_label"), proxy, t("proxy_hint")),
         h("div", { class: "inline-btns" }, check, checkIp),
         msg,
