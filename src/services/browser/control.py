@@ -71,9 +71,12 @@ def _truncate(text: str, limit: int) -> tuple[str, bool]:
 class PageController:
     """Executes control actions against a Playwright BrowserContext."""
 
-    def __init__(self, context: Any) -> None:
+    def __init__(self, context: Any, initial_page: Any = None) -> None:
         self._context = context
-        self._current: Any = None
+        # A shared context belongs to every attached client: the runner passes
+        # the page it opened for itself so actions never land in someone
+        # else's tab by accident.
+        self._current: Any = initial_page
 
     # --- page selection ---------------------------------------------------
 
@@ -269,10 +272,11 @@ def build_app(controller: PageController, token: str) -> web.Application:
     return app
 
 
-async def serve(context: Any) -> tuple[web.AppRunner, int, str]:
+async def serve(context: Any, initial_page: Any = None) -> tuple[web.AppRunner, int, str]:
     """Start the control server for a context. Returns (runner, port, token)."""
     token = secrets.token_urlsafe(24)
-    runner = web.AppRunner(build_app(PageController(context), token), access_log=None)
+    controller = PageController(context, initial_page=initial_page)
+    runner = web.AppRunner(build_app(controller, token), access_log=None)
     await runner.setup()
     site = web.TCPSite(runner, "127.0.0.1", 0)
     await site.start()

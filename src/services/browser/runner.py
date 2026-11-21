@@ -10,12 +10,18 @@ sys.path.insert(
 )
 
 from camoufox.async_api import AsyncCamoufox
+from camoufox.utils import launch_options
 from camoufox.virtdisplay import VirtualDisplay
+from playwright.async_api import async_playwright
 
-from src.core.config import DATA_DIR, HEADLESS, RESTORE_TABS
+from src.core import config
+from src.core.config import DATA_DIR, HEADLESS, NOVNC_RESOLUTION, RESTORE_TABS
+from src.models.profile import Profile
 from src.services.browser import control, session
 from src.services.browser import display as xvfb
+from src.services.browser.captcha import addons_for
 from src.services.browser.fingerprint import load_or_create
+from src.services.browser.ws_launch import build_server_options, spawn_server
 from src.services.proxy.geo_check import requests_proxy_url
 from src.utils.proxy_parser import parse_proxy
 
@@ -60,6 +66,20 @@ def _setup_signals(loop: asyncio.AbstractEventLoop) -> None:
 
 def _open_urls(context: object) -> list[str]:
     return [p.url for p in context.pages if not p.is_closed()]
+
+
+def own_page_index(pages: list) -> int | None:
+    """Index of the tab the runner opened for itself, None when it must open one.
+
+    A shared persistent context may already hold pages created by external
+    clients; the one the runner creates first is at index 0 at startup.
+    """
+    return 0 if pages else None
+
+
+def session_ended(page_count: int) -> bool:
+    """The shared context is gone once its last page closes (spike ws6)."""
+    return page_count == 0
 
 
 async def restore_tabs(context: object, urls: list[str]) -> int:
@@ -169,6 +189,167 @@ def pin_geoip_locale(locale: str) -> None:
     SELECTOR.from_region = lambda region: pinned
 
 
+def load_profile(profile_name: str) -> Profile:
+    """The stored profile, or a bare one when profiles.json has no entry (tests)."""
+    try:
+        from src.services.profile.manager import ProfileManager
+
+        profile = ProfileManager().profiles.get(profile_name)
+    except Exception as e:
+        _safe_print(f"Could not load profile {profile_name}: {_compact_error(e, 160)}")
+        profile = None
+    return profile or Profile(name=profile_name)
+
+
+def humanize_browser(browser: object, os_type: str) -> None:
+    """Make this client's input human; camoufox runs it in the driver process.
+
+    ``attach`` takes the raw setting and normalizes it itself, so passing the
+    result of ``normalize_humanize(True)`` would make it normalize twice and
+    raise. A build without the humanize module leaves input raw: stealth is
+    weaker, but that is not a reason to refuse the launch.
+    """
+    try:
+        from camoufox.humanize import attach
+    except ImportError:
+        _safe_print("humanize is unavailable in this camoufox build; input stays raw")
+        return
+    attach(browser, True, os_type)
+
+
+async def run_ws(
+    profile_name: str,
+    proxy_str: str,
+    os_type: str,
+    timezone: str = "",
+    locale: str = "",
+) -> int:
+    """Run a profile on a shared persistent launch server (server mode).
+
+    The runner is one client of that server; external clients attach through
+    the gatekeeper. Closing the last page takes the shared context down, so
+    the runner stops the server itself, which flushes the profile to disk.
+    """
+    profile = load_profile(profile_name)
+    profile_dir = os.path.join(os.getcwd(), DATA_DIR, profile_name)
+    _safe_print(f"Starting browser for {profile_name}...")
+
+    display = None
+    ws_server = None
+    try:
+        # Blocking (up to ~30 s over a slow proxy), so off the event loop.
+        ip = await asyncio.to_thread(exit_ip, proxy_str)
+        await asyncio.to_thread(xvfb.sweep_stale)
+        # noVNC watches a real window; the default 1x1 screen only hides one.
+        display = VirtualDisplay(screen=NOVNC_RESOLUTION) if profile.novnc else VirtualDisplay()
+        virtual_display = display.get()
+        xvfb.record(display.proc.pid, virtual_display)
+
+        launch_config = {
+            "headless": False,
+            "os": os_type,
+            "fingerprint": load_or_create(profile_dir, os_type),
+            "virtual_display": virtual_display,
+            "addons": addons_for(profile),
+            "main_world_eval": profile.captcha,
+            "geoip": ip,
+            **geo_overrides(timezone, locale),
+        }
+        if not locale:
+            launch_config["locale"] = await asyncio.to_thread(stable_locale, profile_dir, ip)
+        pin_geoip_locale(launch_config["locale"])
+        proxy_config = parse_proxy(proxy_str)
+        if proxy_config:
+            launch_config["proxy"] = proxy_config
+
+        options = build_server_options(
+            launch_options(**launch_config), profile_dir, virtual_display
+        )
+        ws_server = await spawn_server(profile_name, options, _safe_print)
+
+        async with async_playwright() as pw:
+            browser = await pw.firefox.connect(ws_server.ws_url)
+            # Before the own page exists, so the context's "page" event
+            # humanizes it like every page created later.
+            humanize_browser(browser, os_type)
+            if not browser.contexts:
+                raise RuntimeError("the launch server started no persistent context")
+            context = browser.contexts[0]
+
+            index = own_page_index(context.pages)
+            own_page = context.pages[index] if index is not None else await context.new_page()
+
+            if RESTORE_TABS:
+                restored = await restore_tabs(context, session.load(profile_dir))
+                if restored:
+                    _safe_print(f"Restored {restored} tab(s)")
+
+            close_event = asyncio.Event()
+
+            def on_page_close(_page: object) -> None:
+                # The context disappears with its last page; it cannot be
+                # replaced, only stopped (spike ws6).
+                open_pages = [p for p in context.pages if not p.is_closed()]
+                if session_ended(len(open_pages)):
+                    close_event.set()
+
+            for page in context.pages:
+                page.on("close", on_page_close)
+            context.on("page", lambda page: page.on("close", on_page_close))
+            context.on("close", lambda: close_event.set())
+            browser.on("disconnected", lambda _browser: close_event.set())
+
+            control_runner, port, token = await control.serve(context, initial_page=own_page)
+            # CONTROL must precede BROWSER_STARTED: the launcher reports the
+            # profile ready on BROWSER_STARTED and callers may control it at once.
+            _safe_print(f"CONTROL:{port}:{token}")
+            _safe_print("BROWSER_STARTED")
+
+            snapshot_task = (
+                asyncio.create_task(snapshot_tabs(context, profile_dir, close_event))
+                if RESTORE_TABS
+                else None
+            )
+            close_task = asyncio.create_task(close_event.wait())
+            shutdown_task = asyncio.create_task(_shutdown.wait())
+            done, pending = await asyncio.wait(
+                [close_task, shutdown_task],
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+
+            if close_task in done:
+                _safe_print("BROWSER_CLOSED")
+            elif RESTORE_TABS:
+                # Graceful shutdown (signal): the tabs are still open, save them.
+                session.save(profile_dir, _open_urls(context))
+            if snapshot_task:
+                snapshot_task.cancel()
+            await control_runner.cleanup()
+
+            for task in pending:
+                task.cancel()
+            if pending:
+                await asyncio.gather(*pending, return_exceptions=True)
+
+            return 0
+
+    except asyncio.CancelledError:
+        _safe_print("LAUNCH_CANCELLED")
+        return 1
+    except Exception as e:
+        _safe_print(f"LAUNCH_FAILED: {type(e).__name__}: {_compact_error(e, 220)}")
+        return 1
+    finally:
+        # The node launch server owns the browser: stopping it is what closes
+        # the browser and flushes the profile once the last page is gone.
+        if ws_server is not None:
+            with contextlib.suppress(Exception):
+                await ws_server.stop()
+        if display:
+            display.kill()
+            xvfb.clear()
+
+
 async def run_browser(
     profile_name: str,
     proxy_str: str,
@@ -176,6 +357,9 @@ async def run_browser(
     timezone: str = "",
     locale: str = "",
 ) -> int:
+    if config.WS_MODE:
+        return await run_ws(profile_name, proxy_str, os_type, timezone, locale)
+
     profile_dir = os.path.join(os.getcwd(), DATA_DIR, profile_name)
 
     launch_config = {
