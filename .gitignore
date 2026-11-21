@@ -193,3 +193,6 @@ e2e-output/
 .impeccable/questions/
 .impeccable/mocks/
 .DS_Store
+
+# vendored noVNC ships pako under vendor/pako/lib; without this the JS is silently dropped
+!src/web/vendor/novnc/vendor/pako/lib/
