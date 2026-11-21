@@ -217,6 +217,37 @@ def test_ws_lock_round_trip(api):
     assert unlocked.json() == {"name": "alice", "locked": False}
 
 
+def test_deleting_a_locked_profile_clears_its_stale_lock(api, monkeypatch):
+    client, bl, fake = api
+    client.post("/api/v1/browser/alice/ws-lock")
+    assert bl.is_locked("alice") is True
+
+    assert client.delete("/api/v1/profiles/alice").status_code == 200
+    assert bl.is_locked("alice") is False
+
+    # Re-creating the same name must not inherit the old lock.
+    assert client.post("/api/v1/profiles", json={"name": "alice"}).status_code == 201
+    monkeypatch.setattr(bl, "start_thread", lambda *a, **k: True)
+    monkeypatch.setattr(bl, "wait_for_launch", lambda *a, **k: (True, None))
+    launched = client.post("/api/v1/browser/alice/launch")
+
+    assert launched.status_code == 200
+    assert launched.json()["success"] is True
+
+
+def test_renaming_a_locked_profile_drops_the_lock_on_the_old_name(api):
+    client, bl, fake = api
+    client.post("/api/v1/browser/alice/ws-lock")
+    assert bl.is_locked("alice") is True
+
+    renamed = client.patch("/api/v1/profiles/alice", json={"name": "bob"})
+
+    assert renamed.status_code == 200
+    assert renamed.json()["name"] == "bob"
+    assert bl.is_locked("alice") is False
+    assert bl.is_locked("bob") is False
+
+
 def test_page_actions_answer_409_while_locked(api):
     client, bl, fake = api
     client.post("/api/v1/browser/alice/ws-lock")

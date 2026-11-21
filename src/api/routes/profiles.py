@@ -202,6 +202,11 @@ def update_profile(
     ):
         raise HTTPException(status_code=409, detail="Update failed (name conflict?)")
 
+    if new_name != name:
+        # The lock is keyed by profile name; do not let the old name keep a
+        # stale entry after a rename. The lock is not moved to the new name.
+        bl.unlock(name)
+
     logger.info("API updated profile: %s -> %s", name, new_name)
     bus.emit()
     return build_profile_response(new_name, pm, bl)
@@ -225,6 +230,9 @@ def delete_profile(
             detail="Stop the browser before deleting",
         )
     pm.delete_profile(name)
+    # A deleted profile's explicit lock must not survive: re-creating the same
+    # name would otherwise answer 409 until someone deletes the stale lock.
+    bl.unlock(name)
     logger.info("API deleted profile: %s", name)
     bus.emit()
     return SuccessResponse(message=f"Profile '{name}' deleted")

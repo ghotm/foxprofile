@@ -70,6 +70,29 @@ def test_ws_lock_post_and_unlock_delete(monkeypatch):
     assert calls[-1][0][:2] == ("DELETE", "/browser/alice/ws-lock")
 
 
+def test_ws_lock_docs_describe_the_real_behaviour():
+    lock_doc = server.browser_ws_lock.__doc__ or ""
+    unlock_doc = server.browser_ws_unlock.__doc__ or ""
+    get_doc = server.browser_get_ws.__doc__ or ""
+
+    # The lock is not mutual exclusion: it only makes REST/MCP launch and page
+    # actions answer 409, and repeat calls are idempotent.
+    assert "does not prevent other" in lock_doc
+    assert "idempotent" in lock_doc
+    assert "profile_busy" in lock_doc
+
+    # Unlock clears the explicit lock; connected external clients still count.
+    assert "external WebSocket client" in unlock_doc
+    assert "409" in unlock_doc
+
+    # `locked` is the union of the explicit lock and connected clients.
+    assert "explicitly locked" in get_doc
+    assert "external" in get_doc
+
+    for doc in (lock_doc, unlock_doc, get_doc):
+        assert "no other client can connect" not in doc
+
+
 def test_export_ws_state_uses_get_endpoint(monkeypatch):
     calls = []
     monkeypatch.setattr(server, "_request", lambda *a, **k: calls.append((a, k)) or {})

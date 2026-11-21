@@ -8,6 +8,9 @@ import pytest
 
 from src.core.migration import (
     RUNTIME_MISMATCH_FILE_NAME,
+    SCHEMA_VERSION,
+    MigrationError,
+    SchemaTooNewError,
     backup_profile_dirs,
     check_runtime,
     check_runtime_and_backup,
@@ -175,6 +178,60 @@ def test_migration_on_missing_profiles_file_only_records_version(tmp_path):
     assert migrate_profiles_file(profiles, version_file=version) is False
 
 
+def test_migration_from_version_1_writes_version_2(tmp_path):
+    profiles = tmp_path / "profiles.json"
+    version = tmp_path / "schema_version.json"
+    _write_json(profiles, {"alice": _profile()})
+    _write_json(version, {"version": 1})
+
+    assert migrate_profiles_file(profiles, version_file=version) is True
+
+    assert read_schema_version(version) == 2
+    assert json.loads(version.read_text(encoding="utf-8")) == {"version": 2}
+    alice = json.loads(profiles.read_text(encoding="utf-8"))["alice"]
+    assert alice["novnc"] is False and alice["captcha"] is False
+
+
+def test_migration_refuses_a_file_from_a_newer_schema(tmp_path):
+    profiles = tmp_path / "profiles.json"
+    version = tmp_path / "schema_version.json"
+    _write_json(profiles, {"alice": _profile()})
+    _write_json(version, {"version": SCHEMA_VERSION + 1})
+    original = profiles.read_bytes()
+
+    with pytest.raises(SchemaTooNewError) as exc:
+        migrate_profiles_file(profiles, version_file=version)
+
+    message = str(exc.value)
+    assert "newer" in message
+    assert "upgrade" in message
+    # The future version's file must not be touched or downgraded.
+    assert profiles.read_bytes() == original
+    assert read_schema_version(version) == SCHEMA_VERSION + 1
+
+
+def test_migration_write_failure_is_a_readable_migration_error(tmp_path, monkeypatch):
+    import src.core.migration as migration_mod
+
+    profiles = tmp_path / "profiles.json"
+    version = tmp_path / "schema_version.json"
+    _write_json(profiles, {"alice": _profile()})
+
+    def unreadable(path, value):
+        raise OSError("Read-only file system")
+
+    monkeypatch.setattr(migration_mod, "_write_json", unreadable)
+
+    with pytest.raises(MigrationError) as exc:
+        migrate_profiles_file(profiles, version_file=version)
+
+    assert not isinstance(exc.value, OSError)
+    message = str(exc.value)
+    assert "not writable" in message
+    assert "PUID/PGID" in message
+    assert "preserved" in message
+
+
 # -- runtime record ---------------------------------------------------------
 
 
@@ -336,6 +393,35 @@ def test_backup_profile_dirs_copies_the_tree(tmp_path):
 
     assert dest == tmp_path / "backups" / "camoufox_data-2026-11-21T00-00-00"
     assert (dest / "alice" / "x.txt").read_text(encoding="utf-8") == "data"
+
+
+def test_backup_includes_the_profiles_registry(tmp_path):
+    data_dir = tmp_path / "data"
+    profiles_dir = data_dir / "profiles"
+    profile = profiles_dir / "alice"
+    profile.mkdir(parents=True)
+    (profile / "x.txt").write_text("data", encoding="utf-8")
+    registry = data_dir / "profiles.json"
+    _write_json(registry, {"alice": {"name": "alice", "proxy": "192.0.2.1:8080"}})
+
+    dest = backup_profile_dirs(profiles_dir, tmp_path / "backups", "stamp")
+
+    # The registry lives next to the profile directories, but a rollback needs
+    # it: without it the browser data has no names/proxies/switches.
+    assert json.loads((dest / "profiles.json").read_text(encoding="utf-8")) == {
+        "alice": {"name": "alice", "proxy": "192.0.2.1:8080"}
+    }
+    assert (dest / "alice" / "x.txt").is_file()
+
+
+def test_backup_without_a_registry_still_succeeds(tmp_path):
+    profiles_dir = tmp_path / "data" / "profiles"
+    (profiles_dir / "alice").mkdir(parents=True)
+
+    dest = backup_profile_dirs(profiles_dir, tmp_path / "backups", "stamp")
+
+    assert (dest / "alice").is_dir()
+    assert not (dest / "profiles.json").exists()
 
 
 def test_backup_refuses_to_copy_into_the_data_directory(tmp_path):

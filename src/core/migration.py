@@ -36,6 +36,15 @@ from .logging import get_logger
 
 logger = get_logger("core.migration")
 
+
+class MigrationError(RuntimeError):
+    """On-disk data could not be prepared; the message is safe to show the user."""
+
+
+class SchemaTooNewError(MigrationError):
+    """profiles.json was written by a newer FoxProfile than this build."""
+
+
 # Fields added by schema 2. Only a missing key is filled in; a value already in
 # the file (True/False/null) is the user's and is left exactly as it is.
 PROFILE_FLAG_DEFAULTS: dict[str, bool] = {"novnc": False, "captcha": False}
@@ -70,6 +79,18 @@ def _write_json(path: pathlib.Path, value: Any) -> None:
         with contextlib.suppress(OSError):
             tmp.unlink()
         raise
+
+
+def _write_migration_json(path: pathlib.Path, value: Any) -> None:
+    """_write_json with a readable error for an unwritable data directory."""
+    try:
+        _write_json(path, value)
+    except OSError as e:
+        raise MigrationError(
+            f"Cannot write {path}: {e}. The data directory is not writable; check the "
+            "mounted volume's permissions (PUID/PGID) and whether the original "
+            "profiles.json was preserved."
+        ) from e
 
 
 def read_schema_version(path: str | pathlib.Path) -> int:
@@ -114,20 +135,19 @@ def migrate_profiles_file(
 
     recorded = read_schema_version(version_path)
     if recorded > SCHEMA_VERSION:
-        logger.error(
-            "profiles.json was written by schema %s; this build only understands %s. "
-            "Leaving the files untouched.",
-            recorded,
-            SCHEMA_VERSION,
+        raise SchemaTooNewError(
+            f"{profiles_path} was written by schema {recorded}, but this build only "
+            f"understands schema {SCHEMA_VERSION}. The data was written by a newer "
+            "FoxProfile; upgrade the image or restore a backup. The files were left "
+            "untouched."
         )
-        return False
 
     try:
         raw = profiles_path.read_text(encoding="utf-8")
     except FileNotFoundError:
         # Fresh install: there is nothing to migrate, only a version to record.
         if recorded != SCHEMA_VERSION:
-            _write_json(version_path, {"version": SCHEMA_VERSION})
+            _write_migration_json(version_path, {"version": SCHEMA_VERSION})
             logger.info("Recorded schema version %s for the new data directory", SCHEMA_VERSION)
             return True
         return False
@@ -159,11 +179,11 @@ def migrate_profiles_file(
 
     wrote = False
     if changed:
-        _write_json(profiles_path, data)
+        _write_migration_json(profiles_path, data)
         wrote = True
         logger.info("Migrated profiles.json to schema %s", SCHEMA_VERSION)
     if recorded != SCHEMA_VERSION:
-        _write_json(version_path, {"version": SCHEMA_VERSION})
+        _write_migration_json(version_path, {"version": SCHEMA_VERSION})
         wrote = True
         logger.info("Recorded schema version %s", SCHEMA_VERSION)
     return wrote
@@ -248,7 +268,12 @@ def backup_profile_dirs(
     backup_dir: str | pathlib.Path,
     stamp: str,
 ) -> pathlib.Path:
-    """Copy every profile directory into ``backup_dir/<data dir name>-<stamp>``."""
+    """Copy every profile directory into ``backup_dir/<data dir name>-<stamp>``.
+
+    ``profiles.json`` sits next to the profile directories, not inside them, so
+    it is copied too: without its names, proxies and switches a rollback would
+    have the browser data but no registry pointing at it.
+    """
     source = pathlib.Path(data_dir)
     destination = pathlib.Path(backup_dir) / f"{source.name}-{stamp}"
     source_resolved = source.resolve()
@@ -257,9 +282,13 @@ def backup_profile_dirs(
     destination.parent.mkdir(parents=True, exist_ok=True)
     if not source.exists():
         destination.mkdir(parents=True, exist_ok=True)
-        return destination
-    shutil.copytree(source, destination, symlinks=True, dirs_exist_ok=True)
-    logger.warning("Backed up %s to %s", source, destination)
+    else:
+        shutil.copytree(source, destination, symlinks=True, dirs_exist_ok=True)
+        logger.warning("Backed up %s to %s", source, destination)
+    registry = source.parent / "profiles.json"
+    if registry.is_file():
+        shutil.copy2(registry, destination / registry.name)
+        logger.warning("Backed up %s to %s", registry, destination)
     return destination
 
 

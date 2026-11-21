@@ -20,6 +20,14 @@ from .transfer import export_to_zip, import_from_zip, read_profile_meta
 logger = get_logger("profile.manager")
 
 
+class ProfileDataError(RuntimeError):
+    """profiles.json cannot be trusted; refuse to start instead of losing data.
+
+    An empty in-memory registry would be written back on the next add/update/
+    delete, erasing every profile's name, proxy, timezone, locale and engine.
+    """
+
+
 def _engine_or_default(value: object) -> str:
     return value if value in ENGINES else "camoufox"
 
@@ -58,35 +66,80 @@ class ProfileManager:
         return os.path.join(DATA_DIR, name)
 
     def _load_profiles(self) -> None:
-        if pathlib.Path(PROFILES_FILE).exists():
-            try:
-                with pathlib.Path(PROFILES_FILE).open(encoding="utf-8") as f:
-                    data = json.load(f)
-                    for name, p_data in data.items():
-                        if not validate_profile_name(name)[0] or p_data.get("name") != name:
-                            logger.warning("Skipping profile with unsafe name: %r", name)
-                            continue
-                        clean_data = {
-                            "name": p_data.get("name"),
-                            "proxy": p_data.get("proxy"),
-                            "os_type": p_data.get(
-                                "os_type",
-                                p_data.get("config", {}).get("os", "windows"),
-                            ),
-                            "timezone": valid_or_none(p_data.get("timezone"), validate_timezone),
-                            "locale": valid_or_none(p_data.get("locale"), validate_locale),
-                            "engine": _engine_or_default(p_data.get("engine")),
-                            "novnc": bool(p_data.get("novnc", False)),
-                            "captcha": bool(p_data.get("captcha", False)),
-                        }
-                        self.profiles[name] = Profile(**clean_data)
-                logger.info("Loaded %d profiles", len(self.profiles))
-            except Exception as e:
-                logger.exception("Error loading profiles: %s", e)
+        """Load profiles, never silently discarding a readable file.
 
-    def save_profiles(self) -> None:
-        """Atomic write: write to a temp file then os.replace."""
+        A file that cannot be parsed at all stops the start: starting with an
+        empty registry would overwrite the user's profiles on the next save. A
+        single malformed entry is skipped so the remaining profiles survive.
+        """
         path = pathlib.Path(PROFILES_FILE)
+        if not path.exists():
+            return
+        try:
+            with path.open(encoding="utf-8") as f:
+                data = json.load(f)
+        except (OSError, ValueError) as e:
+            raise ProfileDataError(
+                f"Cannot read profiles from {path}: {e}. "
+                "The original file was left untouched; fix it or restore a backup, "
+                "then start again."
+            ) from e
+
+        if not isinstance(data, dict):
+            # Not a profile registry; leave the file alone and start empty. The
+            # save guard below refuses to overwrite it with an empty registry.
+            logger.warning(
+                "Ignoring %s: expected an object mapping profile names to profiles, got %s; "
+                "the file was left untouched",
+                path,
+                type(data).__name__,
+            )
+            return
+
+        for name, p_data in data.items():
+            try:
+                if not isinstance(p_data, dict):
+                    logger.warning(
+                        "Skipping profile entry %r in %s: expected an object, got %s",
+                        name,
+                        path,
+                        type(p_data).__name__,
+                    )
+                    continue
+                if not validate_profile_name(name)[0] or p_data.get("name") != name:
+                    logger.warning("Skipping profile with unsafe name: %r", name)
+                    continue
+                config_data = p_data.get("config")
+                if not isinstance(config_data, dict):
+                    config_data = {}
+                clean_data = {
+                    "name": p_data.get("name"),
+                    "proxy": p_data.get("proxy"),
+                    "os_type": p_data.get("os_type", config_data.get("os", "windows")),
+                    "timezone": valid_or_none(p_data.get("timezone"), validate_timezone),
+                    "locale": valid_or_none(p_data.get("locale"), validate_locale),
+                    "engine": _engine_or_default(p_data.get("engine")),
+                    "novnc": bool(p_data.get("novnc", False)),
+                    "captcha": bool(p_data.get("captcha", False)),
+                }
+                self.profiles[name] = Profile(**clean_data)
+            except Exception as e:
+                logger.warning("Skipping unreadable profile %r in %s: %s", name, path, e)
+        logger.info("Loaded %d profiles", len(self.profiles))
+
+    def save_profiles(self, *, allow_empty: bool = False) -> None:
+        """Atomic write: write to a temp file then os.replace.
+
+        Refuse to replace a non-empty file with an empty registry unless the
+        caller is deliberately deleting the last profile (``allow_empty``).
+        This keeps a failed load from ever erasing the user's profiles.
+        """
+        path = pathlib.Path(PROFILES_FILE)
+        if not self.profiles and not allow_empty and path.exists() and path.stat().st_size > 0:
+            raise ProfileDataError(
+                f"Refusing to overwrite non-empty {path} with an empty profile list; "
+                "the original file was left untouched"
+            )
         tmp = path.with_suffix(".json.tmp")
         try:
             tmp.write_text(
@@ -212,7 +265,9 @@ class ProfileManager:
             if name not in self.profiles:
                 return False
             del self.profiles[name]
-            self.save_profiles()
+            # Deleting the last profile is a legitimate empty write; the usual
+            # save guard protects against an accidental empty registry instead.
+            self.save_profiles(allow_empty=True)
             # Inside the lock: a profile re-created under the same (or, on a
             # case-insensitive file system, a case-variant) name must not have
             # its fresh data dir removed by this delete.

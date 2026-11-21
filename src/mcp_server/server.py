@@ -278,21 +278,26 @@ async def browser_get_ws(profile: str) -> dict:
     """Get the profile's WebSocket browser-session endpoint: {"name","url","locked"}.
     Connect your own Playwright/CDP client to `url`. 404 when the profile does not
     exist, its browser is not running, or it was launched without novnc. `locked` is
-    true while another client holds the exclusive lock (browser_ws_lock). Close with
-    the client's disconnect (or leave its context manager), never with close()."""
+    true while the profile is explicitly locked (browser_ws_lock) or an external
+    WebSocket client is still connected; it does not prevent other clients from
+    connecting. Close with the client's disconnect (or leave its context manager),
+    never with close()."""
     return await _arequest("GET", f"/browser/{_quote(profile)}/ws")
 
 
 @mcp.tool(annotations=_READ)
 async def browser_ws_lock(profile: str) -> dict:
-    """Take the exclusive lock on the profile's WebSocket browser session so no other
-    client can connect; fails if it is already locked. Unlock with browser_ws_unlock."""
+    """Take the explicit lock on the profile's WebSocket browser session: REST and MCP
+    launch and page actions return 409 profile_busy while it is held.
+    It does not prevent other WebSocket clients from connecting, and calling it
+    again is idempotent. Unlock with browser_ws_unlock."""
     return await _arequest("POST", f"/browser/{_quote(profile)}/ws-lock")
 
 
 @mcp.tool(annotations=_READ)
 async def browser_ws_unlock(profile: str) -> dict:
-    """Release the exclusive lock on the profile's WebSocket browser session."""
+    """Release the explicit lock on the profile's WebSocket browser session. Other
+    callers still see 409 while an external WebSocket client remains connected."""
     return await _arequest("DELETE", f"/browser/{_quote(profile)}/ws-lock")
 
 
