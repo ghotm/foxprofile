@@ -36,6 +36,9 @@ def _run(
     params: dict[str, Any] | None = None,
 ) -> Any:
     require_profile(name, pm)
+    if bl.is_locked(name):
+        # 外部 ws 客户端占用期间，REST/MCP 不插手页面操作。
+        raise HTTPException(status_code=409, detail="profile_busy")
     try:
         return bl.control(name, action, params or {})
     except BrowserControlError as e:

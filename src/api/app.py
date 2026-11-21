@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.responses import FileResponse
 
-from ..core.config import API_PORT, API_TOKEN, HEADLESS
+from ..core.config import API_HOST, API_PORT, API_TOKEN, HEADLESS, WS_MODE, WS_PORT
 from ..core.logging import get_logger
 from . import mcp_http
 from .auth import require_token
@@ -48,8 +48,17 @@ def create_app(container: Container, self_url: str | None = None) -> FastAPI:
 
     @contextlib.asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
-        async with mcp_lifespan:
-            yield
+        # WS 模式：守门代理占用唯一对外端口，launcher 把每个 profile 的
+        # 上游地址注册进来。非 WS 模式不监听，避免和桌面版抢端口。
+        gatekeeper = container.gatekeeper if WS_MODE else None
+        if gatekeeper is not None:
+            await gatekeeper.start(API_HOST, WS_PORT)
+        try:
+            async with mcp_lifespan:
+                yield
+        finally:
+            if gatekeeper is not None:
+                await gatekeeper.stop()
 
     app = FastAPI(
         lifespan=lifespan,

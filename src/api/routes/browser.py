@@ -1,18 +1,21 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 
+from ...core import config
 from ...core.config import LAUNCH_WAIT_TIMEOUT
 from ...core.logging import get_logger
-from ...services.browser.launcher import ProfileBusyError
+from ...services.browser.launcher import BrowserControlError, ProfileBusyError
 from ..dependencies import get_browser_launcher, get_event_bus, get_profile_manager
 from ..helpers import require_profile
 from ..schemas.browser import (
     BrowserStatusResponse,
     LaunchResponse,
     RunningBrowsersResponse,
+    WsEndpointResponse,
+    WsLockResponse,
 )
 from ..schemas.common import ErrorResponse, SuccessResponse
 
@@ -27,6 +30,11 @@ router = APIRouter(prefix="/browser", tags=["browser"])
 
 def _api_log(msg: str) -> None:
     logger.info("[browser] %s", msg)
+
+
+def _public_host(request: Request) -> str:
+    """对外主机名：PUBLIC_WS_HOST 优先，否则用请求 Host 头（host 参数会去掉端口）。"""
+    return config.PUBLIC_WS_HOST or request.headers.get("host", "")
 
 
 @router.get("", response_model=RunningBrowsersResponse)
@@ -76,6 +84,9 @@ def launch_browser(
     bus: EventBus = Depends(get_event_bus),
 ) -> LaunchResponse:
     profile = require_profile(name, pm)
+    if bl.is_locked(name):
+        # 外部客户端占用期间不接受新的 launch，避免抢占同一个 profile。
+        raise HTTPException(status_code=409, detail="profile_busy")
     if bl.is_running(name):
         raise HTTPException(status_code=409, detail="Browser already running")
 
@@ -130,3 +141,80 @@ def stop_browser(
     logger.info("API stopped browser for: %s", name)
     bus.emit()
     return SuccessResponse(message=f"Browser stopped for '{name}'")
+
+
+@router.get(
+    "/{name}/ws",
+    response_model=WsEndpointResponse,
+    responses={404: {"model": ErrorResponse}},
+)
+def browser_ws(
+    name: str,
+    request: Request,
+    pm: IProfileManager = Depends(get_profile_manager),
+    bl: IBrowserLauncher = Depends(get_browser_launcher),
+) -> WsEndpointResponse:
+    """外部客户端连接该 profile 的公开 WebSocket 入口（经单端口守门代理）。"""
+    require_profile(name, pm)
+    if not bl.is_running(name):
+        raise HTTPException(status_code=404, detail="Browser is not running")
+    url = bl.ws_url(name, host=_public_host(request))
+    if url is None:
+        # 非 WS 模式或上游尚未注册：给一个连不上的地址是误导。
+        raise HTTPException(
+            status_code=404,
+            detail="WebSocket access is not available for this profile",
+        )
+    return WsEndpointResponse(name=name, url=url, locked=bl.is_locked(name))
+
+
+@router.post(
+    "/{name}/ws-lock",
+    response_model=WsLockResponse,
+    responses={404: {"model": ErrorResponse}},
+)
+def lock_ws(
+    name: str,
+    pm: IProfileManager = Depends(get_profile_manager),
+    bl: IBrowserLauncher = Depends(get_browser_launcher),
+) -> WsLockResponse:
+    """显式占用 profile：外部操作期间 REST 的 launch / 页面操作返回 409。"""
+    require_profile(name, pm)
+    bl.lock(name)
+    logger.info("API locked WebSocket profile: %s", name)
+    # 状态是合并值：可能还有外部客户端连着。
+    return WsLockResponse(name=name, locked=bl.is_locked(name))
+
+
+@router.delete(
+    "/{name}/ws-lock",
+    response_model=WsLockResponse,
+    responses={404: {"model": ErrorResponse}},
+)
+def unlock_ws(
+    name: str,
+    pm: IProfileManager = Depends(get_profile_manager),
+    bl: IBrowserLauncher = Depends(get_browser_launcher),
+) -> WsLockResponse:
+    """释放显式占用；仍有外部客户端连接时 locked 保持 True。"""
+    require_profile(name, pm)
+    bl.unlock(name)
+    logger.info("API unlocked WebSocket profile: %s", name)
+    return WsLockResponse(name=name, locked=bl.is_locked(name))
+
+
+@router.get(
+    "/{name}/ws-state",
+    responses={404: {"model": ErrorResponse}, 409: {"model": ErrorResponse}},
+)
+def ws_state(
+    name: str,
+    pm: IProfileManager = Depends(get_profile_manager),
+    bl: IBrowserLauncher = Depends(get_browser_launcher),
+) -> Any:
+    """导出浏览器上下文的 storage state（cookies 与 localStorage），供手动备份。"""
+    require_profile(name, pm)
+    try:
+        return bl.control(name, "export_state", {})
+    except BrowserControlError as e:
+        raise HTTPException(status_code=e.status, detail=str(e)) from e

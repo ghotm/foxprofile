@@ -9,6 +9,10 @@ import argparse
 import os
 import sys
 
+# 服务端模式默认走共享 WS 启动器：runner 与守门代理共用同一条 WS 通道。
+# 必须在任何 src 模块导入、config 求值之前设置。
+os.environ.setdefault("FOXPROFILE_WS_MODE", "1")
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
@@ -47,6 +51,9 @@ def main() -> None:
     check_bind_safety(host, API_TOKEN)
 
     container = Container()
+    # 守门代理由 create_app 的 lifespan 启动 / 停止；先在这里建好实例，
+    # 保证 launcher 和 API 用的是同一个。
+    _ = container.gatekeeper
     app = create_app(container, self_url=f"http://127.0.0.1:{port}")
     logger = get_logger("server")
     logger.info("FoxProfile server on http://%s:%s (panel at /)", host, port)

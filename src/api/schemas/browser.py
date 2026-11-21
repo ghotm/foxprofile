@@ -14,3 +14,14 @@ class RunningBrowsersResponse(BaseModel):
 class LaunchResponse(BaseModel):
     success: bool
     message: str
+
+
+class WsEndpointResponse(BaseModel):
+    name: str
+    url: str
+    locked: bool
+
+
+class WsLockResponse(BaseModel):
+    name: str
+    locked: bool

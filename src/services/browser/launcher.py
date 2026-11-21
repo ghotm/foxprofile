@@ -4,14 +4,17 @@ import json
 import subprocess
 import threading
 import urllib.error
+import urllib.parse
 import urllib.request
 from collections.abc import Callable, Iterator
 from typing import Any
 
+from ...core import config
 from ...core.logging import get_logger
 from ...core.strings import get_string
 from ...models.profile import Profile
 from .control import TOKEN_HEADER
+from .gatekeeper import Gatekeeper
 from .process import spawn_browser, terminate, wait_for_exit
 
 logger = get_logger("browser.launcher")
@@ -23,6 +26,34 @@ _NOISY_PREFIXES = (
     "JavaScript error:",
     "WARNING: At least one completion condition",
 )
+
+
+def _host_without_port(value: str) -> str:
+    """Host 部分：去掉 Host 头里的端口，IPv6 字面量加回方括号。"""
+    value = value.strip()
+    if value.startswith("["):
+        end = value.find("]")
+        return value[: end + 1] if end != -1 else value
+    if value.count(":") == 1:
+        host, _, port = value.partition(":")
+        return host if port.isdigit() else value
+    if value.count(":") > 1:
+        # 裸 IPv6 字面量（例如 ::1）在 URL 里必须带方括号。
+        return f"[{value}]"
+    return value
+
+
+def public_ws_url(name: str, token: str, host: str | None = None) -> str:
+    """对外可连的 WS 入口地址（经过单端口守门代理）。
+
+    host 优先级：显式参数 > FOXPROFILE_PUBLIC_WS_HOST > FOXPROFILE_API_HOST。
+    profile 名与 token 都放进 URL，必须转义；端口固定为 FOXPROFILE_WS_PORT。
+    """
+    candidate = host or config.PUBLIC_WS_HOST or config.API_HOST or "127.0.0.1"
+    hostname = _host_without_port(candidate)
+    quoted_name = urllib.parse.quote(name, safe="")
+    quoted_token = urllib.parse.quote(token, safe="")
+    return f"ws://{hostname}:{config.WS_PORT}/p/{quoted_name}?token={quoted_token}"
 
 
 class _LaunchResult:
@@ -56,13 +87,19 @@ class BrowserControlError(Exception):
 
 
 class BrowserLauncher:
-    def __init__(self) -> None:
+    def __init__(self, gatekeeper: Gatekeeper | None = None) -> None:
         self._lock = threading.Lock()
         self._active_sessions: dict[str, subprocess.Popen] = {}
         self._stop_notifiers: dict[str, threading.Event] = {}
         self._launch_results: dict[str, _LaunchResult] = {}
         self._busy: set[str] = set()
         self._controls: dict[str, tuple[int, str]] = {}
+        # 单端口守门代理：launcher 把每个 profile 的上游 ws 地址注册进去。
+        # 容器传入共享实例；单独构造时（测试、UI）自建一个未监听的。
+        self._gatekeeper = gatekeeper if gatekeeper is not None else Gatekeeper(config.API_TOKEN)
+        # 显式占用：REST 调用方在外部操作期间占住 profile，与 gatekeeper
+        # 的自动锁（外部客户端已连接）取并集。
+        self._locks: set[str] = set()
         atexit.register(self.shutdown_all)
 
     @contextlib.contextmanager
@@ -81,6 +118,38 @@ class BrowserLauncher:
             with self._lock:
                 self._busy.discard(profile_name)
 
+    # -- WebSocket 入口与锁 ------------------------------------------------
+
+    def ws_url(self, profile_name: str, host: str | None = None) -> str | None:
+        """对外 WS 入口地址；profile 未在守门代理注册时返回 None。"""
+        if not self._gatekeeper.has_upstream(profile_name):
+            return None
+        return public_ws_url(profile_name, config.API_TOKEN, host)
+
+    def is_locked(self, profile_name: str) -> bool:
+        """显式占用或外部客户端已连接时为 True。"""
+        with self._lock:
+            explicit = profile_name in self._locks
+        return explicit or self._gatekeeper.is_locked(profile_name)
+
+    def lock(self, profile_name: str) -> bool:
+        """显式占用 profile；返回合并后的锁状态。"""
+        with self._lock:
+            self._locks.add(profile_name)
+        return self.is_locked(profile_name)
+
+    def unlock(self, profile_name: str) -> bool:
+        """释放显式占用；外部客户端仍连着时锁依旧为 True。"""
+        with self._lock:
+            self._locks.discard(profile_name)
+        return self.is_locked(profile_name)
+
+    def _unregister(self, profile_name: str) -> None:
+        """撤销守门代理上的入口，并清掉显式占用（进程已不在）。"""
+        self._gatekeeper.unregister(profile_name)
+        with self._lock:
+            self._locks.discard(profile_name)
+
     def wait_for_launch(self, profile_name: str, timeout: float) -> tuple[bool, str | None]:
         """Block until the latest launch of a profile is ready or has failed.
 
@@ -97,12 +166,15 @@ class BrowserLauncher:
 
     def shutdown_all(self) -> None:
         with self._lock:
+            names = list(self._active_sessions)
             for name, proc in list(self._active_sessions.items()):
                 notifier = self._stop_notifiers.pop(name, None)
                 if notifier:
                     notifier.set()
                 terminate(proc, name)
             self._active_sessions.clear()
+        for name in names:
+            self._unregister(name)
         logger.info("All browser sessions terminated")
 
     def start_thread(
@@ -141,10 +213,13 @@ class BrowserLauncher:
                 result.settle(False, "Browser exited before it was ready")
                 with self._lock:
                     # A newer launch may already own this name; leave it alone.
-                    if self._stop_notifiers.get(profile.name) is stop_event:
+                    owned = self._stop_notifiers.get(profile.name) is stop_event
+                    if owned:
                         self._controls.pop(profile.name, None)
                         self._active_sessions.pop(profile.name, None)
                         self._stop_notifiers.pop(profile.name, None)
+                if owned:
+                    self._unregister(profile.name)
                 log_callback(get_string("session_ended", name=profile.name))
                 logger.info(f"Session ended for profile: {profile.name}")
                 if on_stop:
@@ -200,6 +275,7 @@ class BrowserLauncher:
             proc = self._active_sessions.pop(profile_name)
             notifier = self._stop_notifiers.pop(profile_name, None)
             self._controls.pop(profile_name, None)
+        self._unregister(profile_name)
         if notifier:
             notifier.set()
         terminate(proc, profile_name, timeout)
@@ -245,7 +321,10 @@ class BrowserLauncher:
                 self._active_sessions.pop(n, None)
                 self._stop_notifiers.pop(n, None)
                 self._controls.pop(n, None)
-            return set(self._active_sessions.keys())
+            running = set(self._active_sessions.keys())
+        for n in stale:
+            self._unregister(n)
+        return running
 
     def running_count(self) -> int:
         return len(self.running_profile_names())
@@ -259,7 +338,8 @@ class BrowserLauncher:
             del self._active_sessions[profile_name]
             self._stop_notifiers.pop(profile_name, None)
             self._controls.pop(profile_name, None)
-            return False
+        self._unregister(profile_name)
+        return False
 
     def _monitor_process(
         self,
@@ -271,12 +351,27 @@ class BrowserLauncher:
         result: _LaunchResult,
     ) -> None:
         ready_notified = False
+        # WSURL 是完整可连地址（含 uuid 路径）；只有端口时先记下，
+        # 到 BROWSER_STARTED 仍没有 URL 再用 127.0.0.1 兜底。
+        ws_url: str | None = None
+        ws_port: int | None = None
         try:
             if proc.stdout is None:
                 return
             for line in iter(proc.stdout.readline, ""):
                 msg = line.strip()
                 if not msg:
+                    continue
+                if msg.startswith("WSURL:"):
+                    ws_url = msg.removeprefix("WSURL:").strip() or None
+                    if ws_url:
+                        self._gatekeeper.register(name, ws_url)
+                    continue
+                if msg.startswith("WS:"):
+                    try:
+                        ws_port = int(msg.removeprefix("WS:"))
+                    except ValueError:
+                        logger.debug("[%s] %s", name, msg)
                     continue
                 if msg.startswith("CONTROL:"):
                     # Holds the control token: never log this line.
@@ -285,6 +380,9 @@ class BrowserLauncher:
                         self._controls[name] = (int(port), token)
                     continue
                 if msg == "BROWSER_STARTED":
+                    if ws_url is None and ws_port is not None:
+                        ws_url = f"ws://127.0.0.1:{ws_port}/"
+                        self._gatekeeper.register(name, ws_url)
                     result.settle(True)
                     if not ready_notified:
                         ready_notified = True

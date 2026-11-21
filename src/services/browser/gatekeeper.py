@@ -90,6 +90,10 @@ class Gatekeeper:
         """True while an external client is attached to the profile."""
         return self.external_count(name) > 0
 
+    def has_upstream(self, name: str) -> bool:
+        """True while the profile is exposed through this gatekeeper."""
+        return name in self._upstreams
+
     def external_count(self, name: str) -> int:
         return len(self._clients.get(name, ()))
 

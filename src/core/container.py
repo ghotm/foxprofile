@@ -1,11 +1,17 @@
+from __future__ import annotations
+
 import logging
 import threading
 from collections.abc import Callable
+from typing import TYPE_CHECKING
 
 from ..interfaces.protocols import IBrowserLauncher, IProfileManager, IProxyService
-from .config import LOG_DIR, LOG_LEVEL
+from .config import API_TOKEN, LOG_DIR, LOG_LEVEL
 from .events import EventBus
 from .logging import setup_logging
+
+if TYPE_CHECKING:
+    from ..services.browser.gatekeeper import Gatekeeper
 
 
 class Container:
@@ -36,10 +42,17 @@ class Container:
         return self._get("pm", ProfileManager)
 
     @property
+    def gatekeeper(self) -> Gatekeeper:
+        """单端口 WS 守门代理；launcher 与 API lifespan 共用这一实例。"""
+        from ..services.browser.gatekeeper import Gatekeeper
+
+        return self._get("gk", lambda: Gatekeeper(API_TOKEN))
+
+    @property
     def browser_launcher(self) -> IBrowserLauncher:
         from ..services.browser.launcher import BrowserLauncher
 
-        return self._get("bl", BrowserLauncher)
+        return self._get("bl", lambda: BrowserLauncher(self.gatekeeper))
 
     @property
     def proxy_service(self) -> IProxyService:

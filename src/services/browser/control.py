@@ -185,6 +185,10 @@ class PageController:
         page = await self._page()
         return {"result": await page.evaluate(script)}
 
+    async def export_state(self) -> dict[str, Any]:
+        """上下文的 storage state（cookies 与各 origin 的 localStorage），供手动备份。"""
+        return await self._context.storage_state()
+
     async def tabs(self) -> dict[str, Any]:
         current = await self._page()
         pages = self._open_pages()
@@ -233,6 +237,7 @@ class PageController:
         "wait_for",
         "screenshot",
         "evaluate",
+        "export_state",
         "tabs",
         "tab_new",
         "tab_select",
