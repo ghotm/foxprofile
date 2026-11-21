@@ -9,7 +9,7 @@ from ...core.config import LAUNCH_WAIT_TIMEOUT
 from ...core.logging import get_logger
 from ...services.browser.launcher import BrowserControlError, ProfileBusyError
 from ..dependencies import get_browser_launcher, get_event_bus, get_profile_manager
-from ..helpers import require_profile
+from ..helpers import require_camoufox_engine, require_profile
 from ..schemas.browser import (
     BrowserStatusResponse,
     LaunchResponse,
@@ -155,7 +155,7 @@ def browser_ws(
     bl: IBrowserLauncher = Depends(get_browser_launcher),
 ) -> WsEndpointResponse:
     """外部客户端连接该 profile 的公开 WebSocket 入口（经单端口守门代理）。"""
-    require_profile(name, pm)
+    require_camoufox_engine(name, pm, "WebSocket access")
     if not bl.is_running(name):
         raise HTTPException(status_code=404, detail="Browser is not running")
     url = bl.ws_url(name, host=_public_host(request))
@@ -179,7 +179,7 @@ def lock_ws(
     bl: IBrowserLauncher = Depends(get_browser_launcher),
 ) -> WsLockResponse:
     """显式占用 profile：外部操作期间 REST 的 launch / 页面操作返回 409。"""
-    require_profile(name, pm)
+    require_camoufox_engine(name, pm, "WebSocket access")
     bl.lock(name)
     logger.info("API locked WebSocket profile: %s", name)
     # 状态是合并值：可能还有外部客户端连着。
@@ -197,7 +197,7 @@ def unlock_ws(
     bl: IBrowserLauncher = Depends(get_browser_launcher),
 ) -> WsLockResponse:
     """释放显式占用；仍有外部客户端连接时 locked 保持 True。"""
-    require_profile(name, pm)
+    require_camoufox_engine(name, pm, "WebSocket access")
     bl.unlock(name)
     logger.info("API unlocked WebSocket profile: %s", name)
     return WsLockResponse(name=name, locked=bl.is_locked(name))
@@ -213,7 +213,7 @@ def ws_state(
     bl: IBrowserLauncher = Depends(get_browser_launcher),
 ) -> Any:
     """导出浏览器上下文的 storage state（cookies 与 localStorage），供手动备份。"""
-    require_profile(name, pm)
+    require_camoufox_engine(name, pm, "WebSocket access")
     try:
         return bl.control(name, "export_state", {})
     except BrowserControlError as e:

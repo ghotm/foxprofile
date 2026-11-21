@@ -24,7 +24,8 @@ from fastapi import APIRouter, Depends, HTTPException, WebSocket
 from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse
 
 from ...core.config import API_TOKEN
-from ..dependencies import get_browser_launcher
+from ..dependencies import get_browser_launcher, get_profile_manager
+from ..helpers import require_camoufox_engine
 
 router = APIRouter(tags=["stream"])
 
@@ -57,6 +58,14 @@ def _token_matches(presented: str, expected: str) -> bool:
         return False
 
 
+async def _deny(websocket: WebSocket, status_code: int, message: str) -> None:
+    """Refuse before the handshake so the client sees an HTTP status."""
+    try:
+        await websocket.send_denial_response(PlainTextResponse(message, status_code=status_code))
+    except RuntimeError:
+        await websocket.close(code=1008, reason=message)
+
+
 def _page_html(name: str, novnc_token: str) -> str:
     html = _PAGE.read_text(encoding="utf-8")
     base = f"/p/{quote(name, safe='')}/vnc/"
@@ -68,11 +77,13 @@ def _page_html(name: str, novnc_token: str) -> str:
 def vnc_page(
     name: str,
     token: str = "",
+    pm=Depends(get_profile_manager),
     bl=Depends(get_browser_launcher),
 ) -> HTMLResponse:
     """Serve noVNC for a running profile, authenticated by the API token."""
     if not _token_matches(token, API_TOKEN):
         raise HTTPException(status_code=401, detail="Missing or invalid noVNC token")
+    require_camoufox_engine(name, pm, "noVNC")
     endpoint = bl.novnc_endpoint(name)
     if endpoint is None:
         raise HTTPException(status_code=404, detail=f"noVNC is not available for '{name}'")
@@ -102,23 +113,26 @@ def vnc_asset(name: str, path: str, bl=Depends(get_browser_launcher)) -> FileRes
 @router.websocket("/p/{name}/vnc/websockify")
 async def vnc_websockify(websocket: WebSocket, name: str, token: str = "") -> None:
     """Relay a noVNC WebSocket to the profile's loopback websockify."""
-    bl = websocket.app.state.container.browser_launcher
+    container = websocket.app.state.container
+    bl = container.browser_launcher
     endpoint = bl.novnc_endpoint(name)
-    if endpoint is None:
-        await websocket.close(code=1011, reason="noVNC is not available")
-        return
-    port, expected = endpoint
-    if not _token_matches(token, expected):
+    if endpoint is not None and not _token_matches(token, endpoint[1]):
         # Reject before the handshake so the client sees an HTTP 401, not a
         # WebSocket close that browsers report as a generic failure. Servers
         # without the denial-response extension still refuse the connection.
-        try:
-            await websocket.send_denial_response(
-                PlainTextResponse("Missing or invalid noVNC token", status_code=401)
-            )
-        except RuntimeError:
-            await websocket.close(code=1008, reason="Missing or invalid noVNC token")
+        await _deny(websocket, 401, "Missing or invalid noVNC token")
         return
+    # The token is verified when there is one to verify: a Chrome profile never
+    # registers an endpoint. Check the engine before the generic close.
+    try:
+        require_camoufox_engine(name, container.profile_manager, "noVNC")
+    except HTTPException as e:
+        await _deny(websocket, e.status_code, str(e.detail))
+        return
+    if endpoint is None:
+        await websocket.close(code=1011, reason="noVNC is not available")
+        return
+    port = endpoint[0]
 
     await websocket.accept()
     async with aiohttp.ClientSession() as session:

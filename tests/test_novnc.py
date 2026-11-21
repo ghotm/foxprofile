@@ -134,6 +134,10 @@ def _client(monkeypatch, tmp_path, endpoints, api_token=""):
     monkeypatch.setattr(stream_mod, "API_TOKEN", api_token)
     container = Container()
     container._instances["bl"] = FakeLauncher(endpoints)
+    # The noVNC routes resolve the profile (404 / engine guard) before the
+    # launcher's endpoint lookup.
+    for name in endpoints:
+        container.profile_manager.add_profile(name, "", "windows")
     return TestClient(create_app(container), base_url="http://127.0.0.1")
 
 

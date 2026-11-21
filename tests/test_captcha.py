@@ -457,7 +457,7 @@ class FakeLauncher:
 
 
 class FakePM:
-    profiles = {"alice": types.SimpleNamespace(name="alice")}
+    profiles = {"alice": types.SimpleNamespace(name="alice", engine="camoufox")}
 
 
 def _client(launcher):

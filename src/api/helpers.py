@@ -24,6 +24,17 @@ def require_profile(name: str, pm: IProfileManager) -> Profile:
     return profile
 
 
+def require_camoufox_engine(name: str, pm: IProfileManager, feature: str) -> None:
+    """Refuse *feature* for a non-Camoufox profile: 404 when it does not exist,
+    400 when the engine cannot provide it."""
+    profile = require_profile(name, pm)
+    if profile.engine != "camoufox":
+        raise HTTPException(
+            status_code=400,
+            detail=f"engine_not_supported: {feature} requires a camoufox profile",
+        )
+
+
 def build_profile_response(
     name: str,
     pm: IProfileManager,

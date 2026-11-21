@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 
 from ...services.browser.launcher import BrowserControlError
 from ..dependencies import get_browser_launcher, get_profile_manager
-from ..helpers import require_profile
+from ..helpers import require_camoufox_engine, require_profile
 from ..schemas.page import (
     CaptchaDetectResponse,
     CaptchaSolveRequest,
@@ -164,6 +164,7 @@ def tab_close(name: str, index: int, pm=_PM, bl=_BL) -> dict:
 )
 def detect_captcha(name: str, pm=_PM, bl=_BL) -> CaptchaDetectResponse:
     """Which supported captcha the active tab currently shows, null when none."""
+    require_camoufox_engine(name, pm, "captcha solving")
     return CaptchaDetectResponse(**_run(name, pm, bl, "detect_captcha"))
 
 
@@ -173,4 +174,5 @@ def detect_captcha(name: str, pm=_PM, bl=_BL) -> CaptchaDetectResponse:
 )
 def solve_captcha(name: str, body: CaptchaSolveRequest, pm=_PM, bl=_BL) -> CaptchaSolveResponse:
     """Solve a captcha of `kind` in the active tab; the token is applied in the page."""
+    require_camoufox_engine(name, pm, "captcha solving")
     return CaptchaSolveResponse(**_run(name, pm, bl, "solve_captcha", {"kind": body.kind}))
