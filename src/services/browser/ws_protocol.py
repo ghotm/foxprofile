@@ -10,7 +10,9 @@ the shared server keeps running.
 
 Objects are addressed by opaque guids, so the type behind a guid is learned
 from the ``__create__`` / ``__dispose__`` events Playwright sends.
-``metadata.apiName`` names the same operation even when the guid is unknown.
+``metadata.apiName`` names the same operation even when the guid is unknown;
+its spelling follows the client, so Python sends ``Browser.new_page`` while
+Node sends ``Browser.newPage``, and both are recognized.
 """
 
 from __future__ import annotations
@@ -25,7 +27,15 @@ DecisionKind = Literal["forward", "reject", "forge_success"]
 
 _LEARNED_TYPES = frozenset({"Browser", "BrowserContext", "Page"})
 # Calls that create a browser context. ``newPage`` on a Browser creates one
-# implicitly, so it is guarded as well.
+# implicitly, so it is guarded as well. apiName follows the client's method
+# spelling: Python clients send ``Browser.new_page``, Node clients
+# ``Browser.newPage``, so both forms are listed.
+_CONTEXT_APIS = (
+    "Browser.newContext",
+    "Browser.new_context",
+    "Browser.newPage",
+    "Browser.new_page",
+)
 _CONTEXT_METHODS = frozenset({"newContext", "newPage", "newContextFromNewPage"})
 
 
@@ -87,7 +97,7 @@ def _forge_success() -> Decision:
 def decide(message: dict[str, Any], registry: GuidRegistry) -> Decision:
     """Classify one client frame as forward, reject, or forge_success."""
     api_name = _api_name(message)
-    if "Browser.newContext" in api_name or "Browser.newPage" in api_name:
+    if any(api in api_name for api in _CONTEXT_APIS):
         return _reject()
     if "Browser.close" in api_name:
         return _forge_success()

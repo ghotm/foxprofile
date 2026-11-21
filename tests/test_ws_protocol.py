@@ -1,6 +1,15 @@
 from src.services.browser.ws_protocol import GuidRegistry, decide
 
 
+def _frame(frame_id, method, api_name):
+    return {
+        "id": frame_id,
+        "guid": "?",
+        "method": method,
+        "metadata": {"apiName": api_name},
+    }
+
+
 def test_registry_learns_types():
     reg = GuidRegistry()
     reg.observe({"guid": "b1", "method": "__create__", "params": {"type": "Browser"}})
@@ -49,3 +58,21 @@ def test_page_close_forwards():
     reg = GuidRegistry()
     reg.observe({"guid": "p1", "method": "__create__", "params": {"type": "Page"}})
     assert decide({"id": 7, "guid": "p1", "method": "close"}, reg).kind == "forward"
+
+
+def test_python_snake_api_names_are_recognized():
+    reg = GuidRegistry()
+    assert decide(_frame(8, "newPage", "Browser.new_page"), reg).kind == "reject"
+    assert decide(_frame(9, "newPage", "BrowserContext.new_page"), reg).kind == "forward"
+    assert decide(_frame(10, "newContext", "Browser.new_context"), reg).kind == "reject"
+    assert decide(_frame(11, "close", "BrowserContext.close"), reg).kind == "reject"
+    assert decide(_frame(12, "close", "Browser.close"), reg).kind == "forge_success"
+
+
+def test_camel_api_names_are_recognized():
+    reg = GuidRegistry()
+    assert decide(_frame(13, "newPage", "Browser.newPage"), reg).kind == "reject"
+    assert decide(_frame(14, "newPage", "BrowserContext.newPage"), reg).kind == "forward"
+    assert decide(_frame(15, "newContext", "Browser.newContext"), reg).kind == "reject"
+    assert decide(_frame(16, "close", "BrowserContext.close"), reg).kind == "reject"
+    assert decide(_frame(17, "close", "Browser.close"), reg).kind == "forge_success"
