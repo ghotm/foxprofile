@@ -255,7 +255,7 @@ class PageController:
         page = await self._page()
         try:
             await captcha.solve(page, kind, config.TWOCAPTCHA_API_KEY)
-        except captcha.CaptchaConfigError as e:
+        except (captcha.UnsupportedCaptcha, captcha.CaptchaConfigError) as e:
             raise ControlError(str(e)) from e
         return {"solved": True, "type": kind}
 

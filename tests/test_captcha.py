@@ -60,6 +60,85 @@ def test_empty_api_key_for_an_api_kind_is_a_config_error():
         run(solve(page=None, kind="recaptcha_v2", api_key=""))
 
 
+def test_old_library_without_cutcaptcha_raises_unsupported(monkeypatch):
+    # PyPI 0.1.5 has no CUTCAPTCHA member. A bare KeyError would surface as a
+    # 422 with an exception class name; the caller should get a readable error.
+    from enum import Enum
+
+    import playwright_captcha.types as types_mod
+
+    class OldCaptchaType(Enum):
+        CLOUDFLARE_TURNSTILE = "cloudflare_turnstile"
+        CLOUDFLARE_INTERSTITIAL = "cloudflare_interstitial"
+        RECAPTCHA_V2 = "recaptcha_v2"
+        RECAPTCHA_V3 = "recaptcha_v3"
+
+    monkeypatch.setattr(types_mod, "CaptchaType", OldCaptchaType)
+
+    with pytest.raises(
+        UnsupportedCaptcha, match="not supported by the installed playwright-captcha"
+    ):
+        captcha_mod._captcha_type("cutcaptcha")
+
+
+# ---------------------------------------------------------------------------
+# The addon directory
+# ---------------------------------------------------------------------------
+
+
+def _fake_addon_module(monkeypatch, path):
+    """Stand in for the library's addon-path module, whatever it exports."""
+    name = "playwright_captcha.utils.camoufox_add_init_script.add_init_script"
+    module = types.ModuleType(name)
+    module.get_addon_path = lambda: str(path)
+    monkeypatch.setitem(sys.modules, name, module)
+    return path
+
+
+def _fake_addon(monkeypatch, tmp_path):
+    addon = tmp_path / "addon"
+    addon.mkdir()
+    (addon / "manifest.json").write_text("{}")
+    return _fake_addon_module(monkeypatch, addon)
+
+
+def test_addons_for_returns_the_addon_directory(monkeypatch, tmp_path):
+    from src.models.profile import Profile
+    from src.services.browser.captcha import addons_for
+
+    addon = _fake_addon(monkeypatch, tmp_path)
+
+    assert addons_for(Profile(name="p", captcha=True)) == [str(addon)]
+
+
+def test_addons_for_reports_a_missing_addon(monkeypatch, tmp_path):
+    from src.models.profile import Profile
+    from src.services.browser.captcha import addons_for
+
+    missing = _fake_addon_module(monkeypatch, tmp_path / "gone")
+
+    with pytest.raises(CaptchaConfigError, match=f"playwright-captcha addon not found: {missing}"):
+        addons_for(Profile(name="p", captcha=True))
+
+
+def test_addons_for_ignores_the_addon_when_the_switch_is_off(monkeypatch):
+    from src.models.profile import Profile
+    from src.services.browser.captcha import addons_for
+
+    def explode():
+        raise AssertionError("the addon must not be looked up while the switch is off")
+
+    module = types.ModuleType("playwright_captcha.utils.camoufox_add_init_script.add_init_script")
+    module.get_addon_path = explode
+    monkeypatch.setitem(
+        sys.modules,
+        "playwright_captcha.utils.camoufox_add_init_script.add_init_script",
+        module,
+    )
+
+    assert addons_for(Profile(name="p")) == []
+
+
 class _RecordingSolver:
     """Stands in for ClickSolver / TwoCaptchaSolver; records every call."""
 
@@ -259,6 +338,20 @@ def test_control_solve_rejects_an_unknown_kind(monkeypatch):
         run(c.solve_captcha(kind="hcaptcha"))
 
 
+def test_control_maps_a_missing_library_kind_to_a_control_error(monkeypatch):
+    c = _controller(monkeypatch, FakePage())
+
+    async def solve_without_cutcaptcha(p, kind, api_key):
+        raise UnsupportedCaptcha(
+            f"captcha kind '{kind}' is not supported by the installed playwright-captcha version"
+        )
+
+    monkeypatch.setattr(captcha_mod, "solve", solve_without_cutcaptcha)
+
+    with pytest.raises(ControlError, match="not supported by the installed playwright-captcha"):
+        run(c.solve_captcha(kind="cutcaptcha"))
+
+
 def test_control_actions_require_the_profile_switch():
     c = PageController(FakeContext(FakePage()), captcha=False)
 
@@ -280,6 +373,62 @@ def test_serve_and_controller_accept_the_switch():
     assert "captcha" in inspect.signature(control.serve).parameters
     default = inspect.signature(control.PageController.__init__).parameters["captcha"].default
     assert default is False
+
+
+# ---------------------------------------------------------------------------
+# The runner: the desktop (non-WS) launch must carry the switch too
+# ---------------------------------------------------------------------------
+
+
+def _desktop_launch_kwargs(monkeypatch, tmp_path, captcha_on: bool) -> dict:
+    """Run the desktop path up to AsyncCamoufox and capture its kwargs."""
+    from src.models.profile import Profile
+    from src.services.browser import runner
+
+    seen: dict = {}
+
+    def camoufox(**config):
+        seen.update(config)
+        raise RuntimeError("stop after the launch options")
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(runner, "AsyncCamoufox", camoufox)
+    monkeypatch.setattr(runner, "load_or_create", lambda *_: {})
+    monkeypatch.setattr(runner, "exit_ip", lambda *_: "5.6.7.8")
+    monkeypatch.setattr(runner, "stable_locale", lambda *_: "en-US")
+    monkeypatch.setattr(runner, "HEADLESS", False)  # never start Xvfb
+    monkeypatch.setattr(runner, "load_profile", lambda name: Profile(name=name, captcha=captcha_on))
+
+    assert asyncio.run(runner.run_browser("p", "None", "windows")) == 1
+    return seen
+
+
+def test_desktop_launch_config_injects_the_captcha_addon(monkeypatch, tmp_path):
+    addon = _fake_addon(monkeypatch, tmp_path)
+
+    seen = _desktop_launch_kwargs(monkeypatch, tmp_path, captcha_on=True)
+
+    assert seen["main_world_eval"] is True
+    assert seen["addons"] == [str(addon)]
+
+
+def test_desktop_launch_config_is_unchanged_without_the_switch(monkeypatch, tmp_path):
+    seen = _desktop_launch_kwargs(monkeypatch, tmp_path, captcha_on=False)
+
+    assert seen["main_world_eval"] is False
+    assert seen["addons"] == []
+
+
+def test_desktop_launch_reports_a_missing_addon(monkeypatch, tmp_path, capsys):
+    _fake_addon_module(monkeypatch, tmp_path / "gone")
+
+    seen = _desktop_launch_kwargs(monkeypatch, tmp_path, captcha_on=True)
+
+    assert seen == {}  # AsyncCamoufox never got called
+    assert (
+        "LAUNCH_FAILED: CaptchaConfigError: playwright-captcha addon not found: "
+        in capsys.readouterr().out
+    )
 
 
 # ---------------------------------------------------------------------------

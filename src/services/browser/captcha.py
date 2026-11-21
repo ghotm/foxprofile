@@ -41,15 +41,32 @@ def addons_for(profile: Any) -> list[str]:
     """Addon directories to inject for `profile` (none while the switch is off)."""
     if not getattr(profile, "captcha", False):
         return []
-    from playwright_captcha import get_addon_path
+    from pathlib import Path
 
-    return [get_addon_path()]
+    # The package's top level does not re-export this (its __all__ lists only
+    # the solver classes); the library itself imports it from here.
+    from playwright_captcha.utils.camoufox_add_init_script.add_init_script import (
+        get_addon_path,
+    )
+
+    path = Path(get_addon_path())
+    if not (path / "manifest.json").is_file():
+        # A missing addon fails every solve at runtime; say so at launch time.
+        raise CaptchaConfigError(f"playwright-captcha addon not found: {path}")
+    return [str(path)]
 
 
 def _captcha_type(kind: str) -> Any:
     from playwright_captcha.types import CaptchaType
 
-    return CaptchaType[SUPPORTED[kind][1]]
+    try:
+        return CaptchaType[SUPPORTED[kind][1]]
+    except KeyError as e:
+        # An older playwright-captcha (PyPI 0.1.5) has no CUTCAPTCHA member;
+        # a bare KeyError would reach the caller as a nameless 422.
+        raise UnsupportedCaptcha(
+            f"captcha kind '{kind}' is not supported by the installed playwright-captcha version"
+        ) from e
 
 
 def _click_solver(page: Any) -> Any:

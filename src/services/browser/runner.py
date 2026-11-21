@@ -392,21 +392,6 @@ async def run_browser(
 
     profile_dir = os.path.join(os.getcwd(), DATA_DIR, profile_name)
 
-    launch_config = {
-        "headless": HEADLESS,
-        "os": os_type,
-        "fingerprint": load_or_create(profile_dir, os_type),
-        "humanize": True,
-        "block_images": False,
-        "user_data_dir": profile_dir,
-        "persistent_context": True,
-        **geo_overrides(timezone, locale),
-    }
-
-    proxy_config = parse_proxy(proxy_str)
-    if proxy_config:
-        launch_config["proxy"] = proxy_config
-
     _safe_print(f"Starting browser for {profile_name}...")
 
     # Camoufox's own headless="virtual" starts Xvfb before it builds the launch
@@ -416,6 +401,27 @@ async def run_browser(
     display = None
     novnc_handles: NovncHandles | None = None
     try:
+        # Inside the try like run_ws: a missing captcha addon must report
+        # LAUNCH_FAILED rather than escape as a traceback.
+        launch_config = {
+            "headless": HEADLESS,
+            "os": os_type,
+            "fingerprint": load_or_create(profile_dir, os_type),
+            "humanize": True,
+            "block_images": False,
+            "user_data_dir": profile_dir,
+            "persistent_context": True,
+            # Only a launch that carries the captcha addon can solve CAPTCHAs;
+            # both are no-ops while the profile's switch is off.
+            "addons": addons_for(profile),
+            "main_world_eval": profile.captcha,
+            **geo_overrides(timezone, locale),
+        }
+
+        proxy_config = parse_proxy(proxy_str)
+        if proxy_config:
+            launch_config["proxy"] = proxy_config
+
         # Blocking (up to ~30 s over a slow proxy), so off the event loop; inside
         # the try so a dead proxy reports LAUNCH_FAILED like any launch error.
         ip = await asyncio.to_thread(exit_ip, proxy_str)
