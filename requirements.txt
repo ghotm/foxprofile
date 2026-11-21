@@ -1,9 +1,10 @@
 flet>=1.1.2
-camoufox[geoip]>=0.5.9
+camoufox[geoip] @ git+https://github.com/daijro/camoufox.git@4c909d6975a4030b82dea61767fa508f69e09ff8#subdirectory=python
 # Pinned: camoufox needs playwright<1.63, playwright-captcha needs >=1.52.
 playwright==1.62.0
-playwright-captcha
+playwright-captcha @ git+https://github.com/techinz/playwright-captcha.git@ce72ed0d4a0155dc7059361258701221df0e9396
 aiofiles
+websockify>=0.13.0
 python-dotenv>=1.0.0
 tzdata>=2026.6; sys_platform == "win32"
 aiohttp>=3.14.5

@@ -1,0 +1,30 @@
+services:
+  foxprofile:
+    build:
+      context: .
+    image: foxprofile:latest
+    # tini reaps the browser/runner subprocesses and forwards signals.
+    init: true
+    restart: unless-stopped
+    # Firefox profiles and Xvfb need more than Docker's 64 MB default.
+    shm_size: 1g
+    ports:
+      - "8000:8000" # REST API + web panel
+      - "9300:9300" # WebSocket gatekeeper for shared browser profiles
+    volumes:
+      # profiles.json, profile directories, logs and backups survive rebuilds.
+      - ./data:/data
+    environment:
+      # Required: the API listens on 0.0.0.0, so a token is mandatory.
+      FOXPROFILE_API_TOKEN: "${FOXPROFILE_API_TOKEN:?set FOXPROFILE_API_TOKEN to at least 24 characters}"
+      # Optional: public host clients should use in WS/noVNC URLs.
+      FOXPROFILE_PUBLIC_WS_HOST: "${FOXPROFILE_PUBLIC_WS_HOST:-}"
+      # Optional: match the host user that owns ./data.
+      PUID: "${PUID:-1000}"
+      PGID: "${PGID:-1000}"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://127.0.0.1:8000/api/v1/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s

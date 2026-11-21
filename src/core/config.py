@@ -52,8 +52,6 @@ API_TOKEN = _env("API_TOKEN", "")
 WS_MODE = _env("WS_MODE", "") == "1"
 # Port the browser service listens on inside the container.
 WS_PORT = int(_env("WS_PORT", "9300"))
-# Port the API advertises to noVNC clients.
-WS_INTERNAL_PORT = int(_env("WS_INTERNAL_PORT", "9301"))
 # Public host name noVNC clients should connect to; empty means the request host.
 PUBLIC_WS_HOST = _env("PUBLIC_WS_HOST", "")
 NOVNC_RESOLUTION = _env("NOVNC_RESOLUTION", "1280x800x24")

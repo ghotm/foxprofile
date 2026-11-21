@@ -7,6 +7,7 @@ Exposing it beyond this machine requires FOXPROFILE_API_TOKEN.
 
 import argparse
 import os
+import pathlib
 import sys
 
 # 服务端模式默认走共享 WS 启动器：runner 与守门代理共用同一条 WS 通道。
@@ -42,20 +43,41 @@ def main() -> None:
 
     from src.api.app import create_app
     from src.api.auth import check_bind_safety
-    from src.core.config import API_HOST, API_PORT, API_TOKEN
+    from src.core import config, migration
     from src.core.container import Container
     from src.core.logging import get_logger
 
-    host = args.host or API_HOST
-    port = args.port or API_PORT
-    check_bind_safety(host, API_TOKEN)
+    host = args.host or config.API_HOST
+    port = args.port or config.API_PORT
+    check_bind_safety(host, config.API_TOKEN)
+
+    logger = get_logger("server")
+
+    # Data on /data outlives the container; prepare it before any service reads
+    # it. An incompatible runtime is backed up and stops the start: recreating
+    # a profile directory would throw away cookies and fingerprints.
+    profiles_file = pathlib.Path(config.PROFILES_FILE)
+    migration.migrate_profiles_file(
+        profiles_file,
+        profiles_file.with_name(migration.VERSION_FILE_NAME),
+    )
+    runtime_error = migration.check_runtime_and_backup(
+        profiles_file.with_name(migration.RUNTIME_FILE_NAME),
+        migration.current_runtime(),
+        data_dir=config.DATA_DIR,
+        backup_dir=profiles_file.parent / migration.BACKUP_DIR_NAME,
+    )
+    if runtime_error is not None:
+        logger.error("Refusing to start: %s", runtime_error)
+        print(f"FoxProfile cannot start: {runtime_error}", file=sys.stderr)
+        raise SystemExit(1)
+    migration.cleanup_stale()
 
     container = Container()
     # 守门代理由 create_app 的 lifespan 启动 / 停止；先在这里建好实例，
     # 保证 launcher 和 API 用的是同一个。
     _ = container.gatekeeper
     app = create_app(container, self_url=f"http://127.0.0.1:{port}")
-    logger = get_logger("server")
     logger.info("FoxProfile server on http://%s:%s (panel at /)", host, port)
     print(f"FoxProfile panel: http://{host}:{port}/   API docs: http://{host}:{port}/docs")
     try:

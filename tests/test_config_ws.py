@@ -5,7 +5,6 @@ from src.core import config
 
 def test_ws_defaults(monkeypatch):
     monkeypatch.delenv("FOXPROFILE_WS_PORT", raising=False)
-    monkeypatch.delenv("FOXPROFILE_WS_INTERNAL_PORT", raising=False)
     monkeypatch.delenv("FOXPROFILE_PUBLIC_WS_HOST", raising=False)
     monkeypatch.delenv("FOXPROFILE_NOVNC_RESOLUTION", raising=False)
     monkeypatch.delenv("FOXPROFILE_WS_MODE", raising=False)
@@ -14,7 +13,6 @@ def test_ws_defaults(monkeypatch):
     importlib.reload(config)
 
     assert config.WS_PORT == 9300
-    assert config.WS_INTERNAL_PORT == 9301
     assert config.PUBLIC_WS_HOST == ""
     assert config.NOVNC_RESOLUTION == "1280x800x24"
     assert config.WS_MODE is False

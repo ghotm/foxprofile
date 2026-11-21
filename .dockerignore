@@ -1,0 +1,22 @@
+# Keep the build context small: runtime data, the local virtualenv and test
+# caches must never be copied into the image.
+.git
+.github
+.gitignore
+.venv
+.pytest_cache
+.ruff_cache
+.impeccable
+.superpowers
+__pycache__
+*.py[cod]
+docs
+deploy
+logs
+camoufox_data
+data
+backups
+profiles.json
+tests
+.env
+.env.*

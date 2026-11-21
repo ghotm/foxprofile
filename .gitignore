@@ -179,6 +179,8 @@ pyrightconfig.json
 camoufox_data/
 profiles.json
 logs/
+# docker-compose bind mount: /data holds profiles.json, profile dirs and logs
+data/
 
 # Tooling artefacts
 uv.lock
