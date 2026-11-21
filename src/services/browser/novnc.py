@@ -25,6 +25,8 @@ logger = get_logger("browser.novnc")
 
 # How long a stopped process may take to exit before it is killed.
 _STOP_GRACE = 2.0
+# How long websockify must survive after Popen for its port to count as served.
+_START_GRACE = 0.5
 
 # The last port handed out, so two back-to-back calls cannot return the same
 # number after its socket has been released.
@@ -37,7 +39,6 @@ def free_port() -> int:
     port = _last_port
     for _ in range(20):
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             sock.bind(("127.0.0.1", 0))
             port = sock.getsockname()[1]
         if port != _last_port:
@@ -102,8 +103,14 @@ def parse_novnc_line(line: str) -> tuple[int, str] | None:
 # whitelisted comm names, so run the same script through a tiny wrapper that
 # names the process "websockify" first.
 _NAME_WRAPPER = (
-    "import ctypes, os, runpy, sys\n"
-    "ctypes.CDLL(None).prctl(15, sys.argv[1].encode(), 0, 0, 0)\n"
+    "import os, runpy, sys\n"
+    "try:\n"
+    "    import ctypes\n"
+    "    ctypes.CDLL(None).prctl(15, sys.argv[1].encode(), 0, 0, 0)\n"
+    "except Exception:\n"
+    "    # Renaming is best effort (some sandboxes block prctl); the view must\n"
+    "    # still work even though orphan cleanup cannot match its comm name.\n"
+    "    pass\n"
     "script = sys.argv[2]\n"
     "sys.argv = [script, *sys.argv[3:]]\n"
     "if os.path.isfile(script):\n"
@@ -180,6 +187,19 @@ def spawn(display: str, resolution: str) -> NovncHandles:
     except Exception:
         _terminate(vnc_proc)
         raise
+    # Popen succeeding only means the wrapper started. A wrapper that dies at
+    # once (missing package, blocked prctl, an occupied port) would leave the
+    # runner advertising a noVNC endpoint nobody can connect to.
+    try:
+        exit_code = ws_proc.wait(timeout=_START_GRACE)
+    except subprocess.TimeoutExpired:
+        exit_code = None
+    except Exception:
+        _terminate(vnc_proc)
+        raise
+    if exit_code is not None:
+        _terminate(vnc_proc)
+        raise RuntimeError(f"websockify exited immediately (exit code {exit_code})")
     return NovncHandles(
         vnc_proc=vnc_proc,
         ws_proc=ws_proc,

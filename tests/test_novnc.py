@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from starlette.testclient import WebSocketDenialResponse
 
 from src.models.profile import Profile
-from src.services.browser import display, runner
+from src.services.browser import display, novnc, runner
 from src.services.browser.novnc import build_vnc_command, free_port, parse_novnc_line
 
 
@@ -36,6 +36,67 @@ def test_build_commands_use_the_given_ports():
     # websockify takes source and target as one argument each: "HOST:PORT".
     assert any("6081" in arg for arg in ws)
     assert "127.0.0.1:5901" in ws
+
+
+def test_name_wrapper_continues_when_prctl_is_unavailable(tmp_path):
+    # A sandbox can fail prctl even though the platform is Linux. Naming the
+    # process is best effort: websockify itself must still start.
+    (tmp_path / "ctypes.py").write_text(
+        "def CDLL(*args, **kwargs):\n    raise RuntimeError('seccomp blocked prctl')\n"
+    )
+    script = tmp_path / "websockify"
+    script.write_text("import sys\nopen(sys.argv[1], 'w').write('ran')\n")
+    marker = tmp_path / "marker"
+
+    result = subprocess.run(
+        [sys.executable, "-c", novnc._NAME_WRAPPER, "websockify", str(script), str(marker)],
+        capture_output=True,
+        text=True,
+        env={**os.environ, "PYTHONPATH": str(tmp_path)},
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert marker.read_text() == "ran"
+
+
+class _FakeProc:
+    def __init__(self, code):
+        self.code = code
+        self.terminated = False
+
+    def poll(self):
+        return self.code
+
+    def wait(self, timeout=None):
+        if self.code is None:
+            raise subprocess.TimeoutExpired(cmd="fake", timeout=timeout or 0)
+        return self.code
+
+    def terminate(self):
+        self.terminated = True
+        self.code = -15
+
+    def kill(self):
+        self.terminated = True
+        self.code = -9
+
+
+def test_spawn_rejects_a_websockify_that_exits_immediately(monkeypatch):
+    procs = []
+    vnc_proc = _FakeProc(None)
+    ws_proc = _FakeProc(7)
+
+    def fake_popen(_command, **_kwargs):
+        proc = vnc_proc if not procs else ws_proc
+        procs.append(proc)
+        return proc
+
+    monkeypatch.setattr(novnc.subprocess, "Popen", fake_popen)
+
+    with pytest.raises(RuntimeError, match="exit code 7"):
+        novnc.spawn(":99", "1280x800x24")
+
+    assert vnc_proc.terminated
 
 
 def test_parse_novnc_line_edges():
