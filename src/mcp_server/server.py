@@ -373,7 +373,7 @@ async def browser_click_at(profile: str, x: float, y: float) -> dict:
     return await _arequest("POST", _page(profile, "click-at"), {"x": x, "y": y})
 
 
-@mcp.tool(annotations=_PAGE_READ)
+@mcp.tool(annotations=_PAGE_ACT)
 async def browser_detect_captcha(profile: str) -> dict:
     """Detect a captcha on the active tab and return its type (turnstile, interstitial,
     recaptcha_v2, recaptcha_v3, cutcaptcha) or null when there is none. Call this before
