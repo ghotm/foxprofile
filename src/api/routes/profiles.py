@@ -114,6 +114,8 @@ def create_profile(
         body.timezone or None,
         body.locale or None,
         body.engine,
+        body.novnc,
+        body.captcha,
     ):
         raise HTTPException(status_code=409, detail="Profile already exists")
 
@@ -158,6 +160,11 @@ def update_profile(
     new_os = supplied.get("os_type", profile.os_type)
     new_timezone = supplied.get("timezone", profile.timezone)
     new_locale = supplied.get("locale", profile.locale)
+    # An explicit null flag means "keep the current value", like an unset field.
+    new_novnc = supplied.get("novnc")
+    new_captcha = supplied.get("captcha")
+    new_novnc = profile.novnc if new_novnc is None else new_novnc
+    new_captcha = profile.captcha if new_captcha is None else new_captcha
 
     if "name" in supplied:
         valid, msg = validate_profile_name(new_name)
@@ -184,7 +191,14 @@ def update_profile(
             raise HTTPException(status_code=400, detail=msg)
 
     if not pm.update_profile(
-        name, new_name, new_proxy or "", new_os, new_timezone or None, new_locale or None
+        name,
+        new_name,
+        new_proxy or "",
+        new_os,
+        new_timezone or None,
+        new_locale or None,
+        new_novnc,
+        new_captcha,
     ):
         raise HTTPException(status_code=409, detail="Update failed (name conflict?)")
 

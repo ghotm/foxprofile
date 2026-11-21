@@ -16,6 +16,8 @@ class ProfileCreate(BaseModel):
         description="camoufox (Firefox) or chrome (Chromium, fingerprint-chromium). "
         "Fixed once the profile is created",
     )
+    novnc: bool = Field(False, description="Expose the browser over noVNC")
+    captcha: bool = Field(False, description="Solve CAPTCHAs in the page")
 
 
 class ProfileUpdate(BaseModel):
@@ -27,6 +29,8 @@ class ProfileUpdate(BaseModel):
     timezone: str | None = Field(None, description='"" switches back to automatic')
     locale: str | None = Field(None, description='"" switches back to automatic')
     engine: str | None = Field(None, description="Cannot be changed; only the current value")
+    novnc: bool | None = Field(None, description="Expose the browser over noVNC")
+    captcha: bool | None = Field(None, description="Solve CAPTCHAs in the page")
 
 
 class ProfileResponse(BaseModel):
@@ -36,6 +40,8 @@ class ProfileResponse(BaseModel):
     timezone: str | None = None
     locale: str | None = None
     engine: str = "camoufox"
+    novnc: bool = False
+    captcha: bool = False
     data_dir: str
     is_running: bool
 

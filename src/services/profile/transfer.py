@@ -97,6 +97,8 @@ def import_from_zip(
                 engine=profile_data.get("engine")
                 if profile_data.get("engine") in ENGINES
                 else "camoufox",
+                novnc=bool(profile_data.get("novnc", False)),
+                captcha=bool(profile_data.get("captcha", False)),
             )
 
             data_files = [f for f in zipf.namelist() if f.startswith("data/")]

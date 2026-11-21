@@ -42,7 +42,16 @@ def edit_profile(
     ) -> str | None:
         if new_name != original and bl.is_running(original):
             return get_string("stop_before_rename")
-        if pm.update_profile(original, new_name, new_proxy, new_os, timezone, locale):
+        if pm.update_profile(
+            original,
+            new_name,
+            new_proxy,
+            new_os,
+            timezone,
+            locale,
+            profile.novnc,
+            profile.captcha,
+        ):
             log(get_string("updated_profile", old=original, new=new_name))
             refresh()
             return None

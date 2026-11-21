@@ -16,6 +16,8 @@ class IProfileManager(Protocol):
         timezone: str | None = None,
         locale: str | None = None,
         engine: str = "camoufox",
+        novnc: bool = False,
+        captcha: bool = False,
     ) -> bool: ...
 
     def update_profile(
@@ -26,6 +28,8 @@ class IProfileManager(Protocol):
         new_os: str,
         new_timezone: str | None = None,
         new_locale: str | None = None,
+        novnc: bool = False,
+        captcha: bool = False,
     ) -> bool: ...
 
     def delete_profile(self, name: str) -> bool: ...

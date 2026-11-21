@@ -76,6 +76,8 @@ class ProfileManager:
                             "timezone": valid_or_none(p_data.get("timezone"), validate_timezone),
                             "locale": valid_or_none(p_data.get("locale"), validate_locale),
                             "engine": _engine_or_default(p_data.get("engine")),
+                            "novnc": bool(p_data.get("novnc", False)),
+                            "captcha": bool(p_data.get("captcha", False)),
                         }
                         self.profiles[name] = Profile(**clean_data)
                 logger.info("Loaded %d profiles", len(self.profiles))
@@ -109,6 +111,8 @@ class ProfileManager:
         timezone: str | None = None,
         locale: str | None = None,
         engine: str = "camoufox",
+        novnc: bool = False,
+        captcha: bool = False,
     ) -> bool:
         with self._lock:
             if self._find_by_casefold(name) is not None:
@@ -127,6 +131,8 @@ class ProfileManager:
                 timezone=timezone or None,
                 locale=locale or None,
                 engine=engine,
+                novnc=novnc,
+                captcha=captcha,
             )
             self.save_profiles()
             logger.info("Created profile: %s", name)
@@ -140,6 +146,8 @@ class ProfileManager:
         new_os: str,
         new_timezone: str | None = None,
         new_locale: str | None = None,
+        novnc: bool = False,
+        captcha: bool = False,
     ) -> bool:
         """Replace every field; a None/empty timezone or locale means automatic."""
         with self._lock:
@@ -188,6 +196,8 @@ class ProfileManager:
             profile.os_type = new_os
             profile.timezone = new_timezone or None
             profile.locale = new_locale or None
+            profile.novnc = novnc
+            profile.captcha = captcha
 
             if new_name != original_name:
                 del self.profiles[original_name]

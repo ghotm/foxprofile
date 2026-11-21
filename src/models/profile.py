@@ -14,6 +14,10 @@ class Profile:
     timezone: str | None = None
     locale: str | None = None
     engine: str = "camoufox"
+    # Live view of the browser over noVNC (remote / Docker deployments).
+    novnc: bool = False
+    # Solve CAPTCHAs in the page through the captcha addon.
+    captcha: bool = False
 
     def to_dict(self) -> dict:
         return asdict(self)

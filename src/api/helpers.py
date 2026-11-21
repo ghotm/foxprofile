@@ -41,6 +41,8 @@ def profile_response(profile: Profile, bl: IBrowserLauncher) -> ProfileResponse:
         timezone=profile.timezone,
         locale=profile.locale,
         engine=profile.engine,
+        novnc=profile.novnc,
+        captcha=profile.captcha,
         data_dir=os.path.join(os.getcwd(), DATA_DIR, profile.name),
         is_running=bl.is_running(profile.name),
     )
