@@ -18,9 +18,11 @@ running app's `/docs`; the deployment steps are in [DEPLOY.md](DEPLOY.md).
   wait until the response says it started.
 - An API token (`FOXPROFILE_API_TOKEN`) when the API is reachable from another
   machine. The same token protects the WebSocket path.
-- The current implementation is for Camoufox profiles. A Chrome profile has no
-  shared WebSocket endpoint (and no noVNC view), so the endpoints below return
-  404 for it.
+- The current implementation is for Camoufox profiles. A Chrome profile is
+  refused with **400** `engine_not_supported: WebSocket access requires a
+  camoufox profile` on `ws`, `ws-lock` and `ws-state`, and with **400**
+  `engine_not_supported: noVNC requires a camoufox profile` on the noVNC view.
+  See [Status order](#status-order) for the checks that run before this one.
 - The gatekeeper listens on `FOXPROFILE_API_HOST`, the same interface as the
   REST API. The default `127.0.0.1` makes port `9300` local only; the Docker
   image sets `0.0.0.0`.
@@ -67,9 +69,33 @@ All paths are under `/api/v1` and need `Authorization: Bearer <token>`.
 | `POST` | `/browser/{name}/page/detect-captcha` | `{"type"}` |
 | `POST` | `/browser/{name}/page/solve-captcha` | `{"solved", "type"}` |
 
-`GET /browser/{name}/ws` returns 404 when the profile does not exist, is not
-running, or the server is not in WS mode. This is also how you detect a profile
-that cannot be reached over WebSocket.
+### Status order
+
+The checks run in this order; the 400 is about the engine, not the browser state.
+
+1. **Profile missing** → **404** `Profile '<name>' not found`. This runs first,
+   before the engine check.
+2. **Profile exists but is not Camoufox** → **400**
+   `engine_not_supported: WebSocket access requires a camoufox profile`. This
+   applies to all three WebSocket paths below, whether or not the browser is
+   running.
+3. **Endpoint-specific checks:**
+   - `GET /browser/{name}/ws`: not running → **404**
+     `Browser is not running`; running but not registered with the gatekeeper
+     (desktop mode, or the browser is still starting) → **404**
+     `WebSocket access is not available for this profile`.
+   - `POST` / `DELETE /browser/{name}/ws-lock`: no running check; the merged
+     lock state is returned.
+   - `GET /browser/{name}/ws-state`: not running → **409**
+     `Browser is not running` (from the control layer).
+
+A missing profile is therefore still 404, even for `/ws`; the engine check only
+runs after the profile has been found.
+
+The two CAPTCHA endpoints start with the same two steps: 404 for a missing
+profile, then 400 `engine_not_supported: captcha solving requires a camoufox
+profile` for Chrome. Their remaining checks are under
+[CAPTCHA detection and solving](#captcha-detection-and-solving).
 
 `POST /browser/{name}/ws-lock` reserves the profile for an external workflow.
 `DELETE` releases the reservation. Both are idempotent and return the merged
@@ -88,6 +114,24 @@ state:
 `GET /browser/{name}/ws-state` exports the storage state of the running context
 for a manual backup. Cookies live in the persistent profile and are written when
 the session ends, so this export is not needed for normal reuse.
+
+### noVNC view
+
+The live view is not a WebSocket endpoint for Playwright; it is a page on the
+API port:
+
+```text
+http://<host>:8000/p/<name>/vnc?token=<API token>
+```
+
+- A missing or wrong API token → **401** `Missing or invalid noVNC token` (when
+  `FOXPROFILE_API_TOKEN` is configured). The token is checked before anything
+  else.
+- A profile that does not exist → **404** `Profile '<name>' not found`.
+- A Chrome profile → **400**
+  `engine_not_supported: noVNC requires a camoufox profile`.
+- A Camoufox profile that is not running, or that was launched without the
+  noVNC switch → **404** `noVNC is not available for '<name>'`.
 
 ## Client lifecycle
 
@@ -171,10 +215,14 @@ POST /api/v1/browser/{name}/page/solve-captcha
   endpoint answers **400** with `TWOCAPTCHA_API_KEY is not set`.
 - An unsupported `kind` in the request body is a **422** validation error. A
   kind the installed `playwright-captcha` version does not know is a **400**.
-- While the profile is locked, these endpoints answer **409** with
+- While a Camoufox profile is locked, these endpoints answer **409** with
   `profile_busy`, like every other page action.
-- CAPTCHA solving currently requires a Camoufox profile. A Chrome profile has no
-  captcha addon, so the endpoints answer **400**.
+- CAPTCHA solving requires a Camoufox profile. The checks follow the same order
+  as the WS endpoints: a missing profile is **404**, and a Chrome profile is
+  **400** `engine_not_supported: captcha solving requires a camoufox profile`
+  even when the browser is stopped or locked. For a Camoufox profile, a stopped
+  browser is **409** `Browser is not running`, and a locked one is **409**
+  `profile_busy`.
 
 A WebSocket client can also import `playwright-captcha` and solve CAPTCHAs in
 its own process, provided the profile was launched with its captcha switch on
