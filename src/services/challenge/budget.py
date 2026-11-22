@@ -19,11 +19,17 @@ class Budget:
     截断，过期的 budget 停在 0 而不会变成负数。
     """
 
-    __slots__ = ("_clock", "_deadline")
+    __slots__ = ("_clock", "_deadline", "_total_ms")
 
     def __init__(self, total_ms: int, clock: Callable[[], float] = time.monotonic) -> None:
         self._clock = clock
-        self._deadline = clock() * 1000.0 + max(0, int(total_ms))
+        self._total_ms = max(0, int(total_ms))
+        self._deadline = clock() * 1000.0 + self._total_ms
+
+    @property
+    def total_ms(self) -> int:
+        """构造时给出的总额度（毫秒）。``slice`` 切出的子 budget 是子额度。"""
+        return self._total_ms
 
     def remaining(self) -> int:
         """剩余毫秒数，向下取整且永不为负。"""
