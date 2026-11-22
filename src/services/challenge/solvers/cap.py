@@ -20,18 +20,18 @@
   ``scrollIntoView``，再按 box 中心调 ``page.mouse.click(x, y)``；trigger 不存在或
   带 ``disabled`` 属性即失败。
 * ``cap.ts:69-84``：点完只轮询**这一个** widget 的 token；多个 widget 串行处理，
-  避免并发跑多个 PoW worker。
+  避免并发跑多个 PoW worker。token 轮询按**裸 index** 取
+  ``document.querySelectorAll("cap-widget")[index]``，**不查可见性**——PoW 期间
+  widget 可能因重排/隐藏而短暂不可见，但 token 照样可能已经填入。
 * ``cap.ts:86-88``：任何异常都只当作"没解"，整体失败且不重试。
 
-与源相比的两点等价调整（见任务报告）：
+与源相比的差异（见任务报告）：
 
-1. 源把 ``hasCapWidget`` 与 ``solveCap`` 分成两步；本模块只有一个入口，因此发现
-   窗口要求"至少一个**可见**且可驱动的 widget"（有 token、有 ``solve()`` 或有
-   trigger）。这样挂载后短暂隐藏、稍后才显示的 widget 仍有机会被驱动；窗口等满
-   仍没有可驱动对象就立即 ``captcha-required``，不空转到 ``timeout``。
-2. 轮询 token 时复用了整页状态探针（再按 ``index`` 取那一个 widget），而不是源里
-   只读单个 widget 的 evaluate；语义相同，且一次 evaluate 就能看到全部 widget，
-   便于串行推进到下一个。
+- 源把 ``hasCapWidget`` 与 ``solveCap`` 分成两步；本模块只有一个入口，因此发现
+  窗口要求"至少一个**可见**且可驱动的 widget"（有 token、有 ``solve()`` 或有
+  trigger）。这样挂载后短暂隐藏、稍后才显示的 widget 仍有机会被驱动；窗口等满
+  仍没有可驱动对象就立即 ``captcha-required``，不空转到 ``timeout``。可见性过滤
+  只出现在发现/驱动阶段，token 轮询阶段不做过滤（与源 ``:70-80`` 一致）。
 
 ``solve()`` 在 Firefox 的隔离求值世界里可能不可见，所以点击路径是必需的；两条路径
 都由 fake page 覆盖。
@@ -76,7 +76,7 @@ _STATE_JS = """
       triggerDisabled: Boolean(trigger && trigger.hasAttribute("disabled")),
     });
   });
-  return { present: widgets.length > 0, widgets: visible };
+  return { widgets: visible };
 }
 """
 
@@ -108,6 +108,23 @@ _TRIGGER_JS = """
   const box = trigger.getBoundingClientRect();
   if (!(box.width > 0 && box.height > 0)) return null;
   return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+}
+"""
+
+# ``cap.ts:70-80``：token 轮询按裸 index 取 widget，**不查可见性**。PoW 期间
+# widget 可能因重排/隐藏而从可见快照里消失，但 token 仍可能已经填入；这里只读
+# 字段名与 token，非空即成功。
+_TOKEN_JS = """
+(index) => {
+  /* foxprofile:challenge:cap-token */
+  const widget = document.querySelectorAll("cap-widget")[index];
+  if (!widget) return null;
+  const name = widget.getAttribute("data-cap-hidden-field-name") ?? "cap-token";
+  const field = Array.from(widget.querySelectorAll("input[type='hidden']")).find(
+    (input) => input.name === name,
+  );
+  const token = widget.tokenValue || (field ? field.value : undefined);
+  return typeof token === "string" && token.length > 0 ? token : null;
 }
 """
 
@@ -193,13 +210,9 @@ def _index_of(widget: Mapping[str, Any]) -> int | None:
     return index
 
 
-def _widget_at(state: Mapping[str, Any] | None, index: int) -> Mapping[str, Any] | None:
-    if state is None:
-        return None
-    for widget in _widgets(state):
-        if _index_of(widget) == index:
-            return widget
-    return None
+def _has_other_pending(state: Mapping[str, Any], index: int) -> bool:
+    """除当前 widget 外是否还有未拿到 token 的可见 widget。"""
+    return any(_index_of(widget) != index and not _has_token(widget) for widget in _widgets(state))
 
 
 async def _discover(
@@ -259,29 +272,33 @@ async def _await_token(
     budget: Budget,
     interval: int,
     index: int,
-) -> Mapping[str, Any] | None:
-    """只轮询当前 widget 的 token（``cap.ts:69-84``）；预算耗尽给 ``None``。"""
+) -> bool:
+    """只轮询当前 widget 的 token（``cap.ts:69-84``）；预算耗尽给 ``False``。
+
+    用 :data:`_TOKEN_JS` 按裸 index 读取，**不做可见性过滤**：widget 在 PoW 期间
+    短暂不可见时，token 仍可能已经填入，源在这种情况下会照常读到。
+    """
     while not budget.expired():
-        state = await _probe(page)
-        widget = _widget_at(state, index)
-        if widget is not None and _has_token(widget):
-            return state
+        token = await _evaluate(page, _TOKEN_JS, index)
+        if isinstance(token, str) and token:
+            return True
         # ``Budget.sleep`` 自己按 deadline 截断，不会越过总预算。
         await budget.sleep(interval)
-    return None
+    return False
 
 
 async def solve_cap(
     page: CapPage,
     budget: Budget,
     *,
-    poll_ms: int = 250,
+    poll_ms: int = POLL_INTERVAL_MS,
     discover_ms: int = _DISCOVERY_MS,
 ) -> Resolution:
     """驱动页面里的 ``cap-widget``，返回 ``ok`` / ``captcha-required`` / ``timeout``。
 
     需要 ``page.mouse.click(x, y)``（坐标点击 shadow DOM 内的 trigger）；其余只用到
-    ``page.evaluate``。
+    ``page.evaluate``。token 轮询按裸 index 读取，不受可见性过滤影响
+    （``cap.ts:70-80``）。
 
     - ``ok``：所有可见 widget 的 token 都非空（``cap.ts:41-49``）；
     - ``captcha-required``：有界窗口（``min(discover_ms, 预算)``）内没有可驱动的
@@ -314,11 +331,17 @@ async def solve_cap(
         if not await _drive(page, widget, index):
             logger.debug("CAP widget 驱动失败（无 solve()、trigger 不可用或点击失败），交回人工")
             return "captcha-required"
-        verified = await _await_token(page, budget, interval, index)
-        if verified is None:
+        if not await _await_token(page, budget, interval, index):
             return "timeout"
-        # 串行推进：拿回最新快照，下一轮再挑下一个还没有 token 的 widget。
-        state = verified
+        # 当前 widget 还没有同胞待处理时，它的 token 已经足以判定成功；不必再探
+        # 一次可见快照（源的成功判据同样是 token 非空）。
+        if not _has_other_pending(state, index):
+            return "ok"
+        # 串行推进：拿回最新可见快照，下一轮再挑下一个还没有 token 的 widget。
+        next_state = await _probe(page)
+        if next_state is None:
+            return "timeout"
+        state = next_state
 
 
 __all__ = ["POLL_INTERVAL_MS", "solve_cap"]

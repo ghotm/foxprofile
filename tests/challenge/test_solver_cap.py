@@ -2,20 +2,22 @@
 
 fake page 只实现 ``evaluate`` 与 ``mouse.click``；未知属性访问直接抛
 ``AssertionError``，因此实现偏离契约（例如去碰 ``locator``/``content``）会立刻失败。
-``evaluate`` 按脚本里的注释标记分流成三个探针：
+``evaluate`` 按脚本里的注释标记分流成四个探针：
 
 * ``cap-state``：读所有可见 widget 的 token / ``solve`` / trigger 状态；
 * ``cap-solve``：对指定 widget 调一次 ``solve()``；
-* ``cap-trigger``：在 shadow root 里取 trigger 的中心坐标（真实实现随后点击）。
+* ``cap-trigger``：在 shadow root 里取 trigger 的中心坐标（真实实现随后点击）；
+* ``cap-token``：按裸 index 读单个 widget 的 token，**不做可见性过滤**。
 
 金标来源：``trawl/packages/tiers/src/solvers/cap.ts``
 
 * ``:4-22`` 有界发现窗口（最多 3s、250ms 一次）；
-* ``:36-39`` 只考虑可见 widget；
+* ``:36-39`` 只考虑可见 widget（仅发现/驱动阶段）；
 * ``:42-48`` token 取 ``el.tokenValue || hidden.value``，字段名默认 ``cap-token``；
 * ``:51-53`` 优先 ``solve()``（fire-and-forget）；
 * ``:56-67`` 否则点 shadow 内的 ``.captcha-trigger, [part=trigger]``；
-* ``:69-81`` 一次只轮询当前 widget 的 token，串行处理多个 widget。
+* ``:69-81`` 一次只轮询当前 widget 的 token，串行处理多个 widget；token 轮询按
+  裸 index 取 widget，不查可见性。
 """
 
 from __future__ import annotations
@@ -23,6 +25,8 @@ from __future__ import annotations
 import asyncio
 import time
 from typing import Any
+
+import pytest
 
 from src.services.challenge.budget import Budget
 from src.services.challenge.solvers import cap as cap_solver
@@ -40,7 +44,7 @@ def _step(steps: list[Any], index: int) -> Any:
 def _widget(
     index: int = 0,
     *,
-    token: bool = False,
+    token: str = "",
     can_solve: bool = False,
     trigger: bool = False,
     disabled: bool = False,
@@ -48,18 +52,18 @@ def _widget(
     """模拟 ``_STATE_JS`` 返回的单个可见 widget 快照。"""
     return {
         "index": index,
-        "hasToken": token,
+        "hasToken": bool(token),
         "canSolve": can_solve,
         "hasTrigger": trigger,
         "triggerDisabled": disabled,
     }
 
 
-def _state(*widgets: dict[str, object], present: bool = True) -> dict[str, object]:
-    return {"present": present or bool(widgets), "widgets": list(widgets)}
+def _state(*widgets: dict[str, object]) -> dict[str, object]:
+    return {"widgets": list(widgets)}
 
 
-NO_WIDGET = _state(present=False)
+NO_WIDGET = _state()
 
 _UNSET = object()
 
@@ -78,12 +82,13 @@ class _FakeMouse:
 
 
 class _FakePage:
-    """只有 ``evaluate`` 与 ``mouse.click``；状态按调用次数取值，取完后停在最后一帧。"""
+    """只有 ``evaluate`` 与 ``mouse.click``；各探针结果按调用次数取值，取完停最后一帧。"""
 
     def __init__(
         self,
         states: list[dict[str, object]],
         *,
+        tokens: list[object] | None = None,
         solve_result: object = True,
         solve_error: Exception | None = None,
         trigger_result: object = _UNSET,
@@ -92,6 +97,7 @@ class _FakePage:
         click_error: Exception | None = None,
     ) -> None:
         self._states = states
+        self._tokens = tokens if tokens is not None else [None]
         self._solve_result = solve_result
         self._solve_error = solve_error
         self._trigger_result = (
@@ -104,6 +110,7 @@ class _FakePage:
         self.state_calls = 0
         self.solve_calls: list[object] = []
         self.trigger_calls: list[object] = []
+        self.token_calls: list[object] = []
 
     async def evaluate(self, script: str, arg: object = None) -> object:
         if "cap-state" in script:
@@ -120,9 +127,14 @@ class _FakePage:
             return self._solve_result
         if "cap-trigger" in script:
             self.trigger_calls.append(arg)
+            self.events.append(("trigger", arg))
             if self._trigger_error is not None:
                 raise self._trigger_error
             return self._trigger_result
+        if "cap-token" in script:
+            self.token_calls.append(arg)
+            self.events.append(("token", arg))
+            return _step(self._tokens, len(self.token_calls) - 1)
         raise AssertionError(f"unexpected evaluate script: {script!r}")
 
     def __getattr__(self, name: str) -> object:
@@ -138,8 +150,9 @@ def test_solve_method_is_called_once_and_no_click_happens():
     page = _FakePage(
         [
             _state(_widget(can_solve=True)),
-            _state(_widget(token=True, can_solve=True)),
-        ]
+            _state(_widget(token="tok", can_solve=True)),
+        ],
+        tokens=["tok"],
     )
 
     assert run(solve_cap(page, Budget(500), poll_ms=1, discover_ms=30)) == "ok"
@@ -167,8 +180,9 @@ def test_trigger_click_receives_the_shadow_center_coordinates():
     page = _FakePage(
         [
             _state(_widget(trigger=True)),
-            _state(_widget(token=True, trigger=True)),
+            _state(_widget(token="tok", trigger=True)),
         ],
+        tokens=["tok"],
         trigger_result={"x": 150.5, "y": 220.25},
     )
 
@@ -229,13 +243,14 @@ def test_widget_mounted_later_is_still_driven():
             NO_WIDGET,
             NO_WIDGET,
             _state(_widget(can_solve=True)),
-            _state(_widget(token=True, can_solve=True)),
-        ]
+            _state(_widget(token="tok", can_solve=True)),
+        ],
+        tokens=["tok"],
     )
 
     assert run(solve_cap(page, Budget(500), poll_ms=1, discover_ms=30)) == "ok"
 
-    assert page.state_calls == 4
+    assert page.state_calls == 3
     assert page.solve_calls == [0]
 
 
@@ -286,11 +301,12 @@ def test_budget_exhausted_while_waiting_for_the_token_is_timeout():
     assert run(solve_cap(page, Budget(40), poll_ms=1, discover_ms=3000)) == "timeout"
 
     assert page.solve_calls == [0]  # 源不重试
-    assert page.state_calls > 1
+    assert len(page.token_calls) > 1  # 一直在轮询同一个 widget
+    assert set(page.token_calls) == {0}
 
 
 def test_expired_budget_is_timeout_without_touching_the_page():
-    page = _FakePage([_state(_widget(token=True))])
+    page = _FakePage([_state(_widget(token="tok"))])
 
     assert run(solve_cap(page, Budget(0), poll_ms=1, discover_ms=30)) == "timeout"
 
@@ -303,7 +319,7 @@ def test_expired_budget_is_timeout_without_touching_the_page():
 
 
 def test_widgets_that_already_have_tokens_are_ok_without_driving():
-    page = _FakePage([_state(_widget(token=True), _widget(1, token=True))])
+    page = _FakePage([_state(_widget(token="tok"), _widget(1, token="tok"))])
 
     assert run(solve_cap(page, Budget(500), poll_ms=1, discover_ms=30)) == "ok"
 
@@ -318,9 +334,9 @@ def test_multiple_widgets_are_solved_serially():
     page = _FakePage(
         [
             _state(_widget(0, can_solve=True), _widget(1, can_solve=True)),
-            _state(_widget(0, token=True, can_solve=True), _widget(1, can_solve=True)),
-            _state(_widget(0, token=True, can_solve=True), _widget(1, token=True, can_solve=True)),
-        ]
+            _state(_widget(0, token="tok-0", can_solve=True), _widget(1, can_solve=True)),
+        ],
+        tokens=["tok-0", "tok-1"],
     )
 
     assert run(solve_cap(page, Budget(500), poll_ms=1, discover_ms=30)) == "ok"
@@ -329,10 +345,50 @@ def test_multiple_widgets_are_solved_serially():
     assert page.events == [
         ("state", 1),
         ("solve", 0),
+        ("token", 0),
         ("state", 2),
         ("solve", 1),
-        ("state", 3),
+        ("token", 1),
     ]
+
+
+# ---------------------------------------------------------------- token 轮询
+
+
+def test_token_is_read_even_when_the_widget_becomes_invisible_after_driving():
+    """``cap.ts:70-80``：token 轮询按裸 index 取 widget，不做可见性过滤。
+
+    驱动之后 widget 可能因重排/隐藏而短暂从可见快照里消失（宽高归 0 或
+    ``visibility: hidden``）；此时它仍可能已经持有 token，必须读到并返回 ``ok``。
+    """
+    page = _FakePage(
+        [
+            _state(_widget(can_solve=True)),
+            NO_WIDGET,  # 驱动后不可见：可见快照为空，但 token 已经由 widget 填入
+        ],
+        tokens=["captcha-token"],
+    )
+
+    assert run(solve_cap(page, Budget(100), poll_ms=1, discover_ms=30)) == "ok"
+
+    assert page.token_calls == [0]
+    assert page.state_calls == 1
+
+
+@pytest.mark.parametrize("token", ["abcde", "abcdefghijkl"])
+def test_token_criterion_is_non_empty_not_a_length_threshold(token: str):
+    """``cap.ts:46-47``、``:78-79``：token 只要非空就成功（5 与 12 字符都行）。"""
+    page = _FakePage(
+        [
+            _state(_widget(can_solve=True)),
+            _state(_widget(token=token, can_solve=True)),
+        ],
+        tokens=[token],
+    )
+
+    assert run(solve_cap(page, Budget(500), poll_ms=1, discover_ms=30)) == "ok"
+
+    assert page.token_calls == [0]
 
 
 # ---------------------------------------------------------------- 异常降级
@@ -386,3 +442,15 @@ def test_state_script_matches_the_source_selectors_and_field_names():
     assert "tokenValue" in script
     assert "input[type='hidden']" in script
     assert ".captcha-trigger, [part=trigger]" in script
+
+
+def test_token_script_reads_the_raw_index_without_a_visibility_filter():
+    """``cap.ts:70-80``：token 轮询直接按下标取元素，不读可见性、不算 box。"""
+    script = cap_solver._TOKEN_JS
+
+    assert 'document.querySelectorAll("cap-widget")[index]' in script
+    assert "visibility" not in script
+    assert "getBoundingClientRect" not in script
+    assert "data-cap-hidden-field-name" in script
+    assert '"cap-token"' in script
+    assert "tokenValue" in script
