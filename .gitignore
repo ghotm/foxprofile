@@ -178,6 +178,9 @@ pyrightconfig.json
 # Local runtime data (cookies, fingerprints, profiles, logs)
 camoufox_data/
 profiles.json
+settings.json
+runtime.json
+schema_version.json
 logs/
 # docker-compose bind mount: /data holds profiles.json, profile dirs and logs
 data/
