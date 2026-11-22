@@ -26,11 +26,13 @@ from PIL import Image
 
 from src.services.challenge.budget import Budget
 from src.services.challenge.solvers import shumei as shumei_solver
+from src.services.challenge.solvers.shumei_image import analyze_click_captcha
 
 _W, _H = 300, 150
 _PROMPT = "点击图中最小的红色物体"
 _ID = "sm-root-1"
 _TARGET = {"x": 71.5, "y": 41.5}
+_RED = (220, 30, 40)
 _IMAGE_SELECTOR = ".shumei_captcha_wrapper .shumei_captcha_loaded_img_bg"
 
 
@@ -58,6 +60,52 @@ def _scene(width: int = _W, height: int = _H) -> Image.Image:
             for x in range(left, left + size):
                 pixels[x, y] = color
     return image.convert("RGBA")
+
+
+def _asymmetric_scene(
+    *,
+    left: int = 60,
+    top: int = 30,
+    arm: int = 12,
+    size: int = 40,
+) -> Image.Image:
+    """L 形红色块：bbox 中心 ``(79.5, 49.5)``，质心 ``(73.74, 55.26)``。
+
+    竖臂 ``arm×size`` + 横脚 ``size×arm``（缺右上角）。实心矩形会让 ``bx==cx``、
+    ``by==cy``，改点质心也测不出来；这个夹具让两个方向都明显分开（>1px）。
+    """
+    image = Image.new("RGB", (_W, _H), (245, 245, 240))
+    pixels = image.load()
+    for y in range(_H):
+        for x in range(_W):
+            noise = (x * 7 + y * 13) % 12
+            pixels[x, y] = (200 + noise, 205 + noise, 210 + noise)
+    for y in range(top, top + size):
+        for x in range(left, left + arm):
+            pixels[x, y] = _RED
+    for y in range(top + size - arm, top + size):
+        for x in range(left, left + size):
+            pixels[x, y] = _RED
+    return image.convert("RGBA")
+
+
+def _red_geometry(image: Image.Image) -> tuple[float, float, float, float]:
+    """独立于求解器扫描红色像素，返回 ``(bbox 中心 x, y, 质心 x, y)``。"""
+    pixels = image.load()
+    xs: list[int] = []
+    ys: list[int] = []
+    for y in range(image.height):
+        for x in range(image.width):
+            if pixels[x, y][:3] == _RED:
+                xs.append(x)
+                ys.append(y)
+    assert xs, "夹具里没有红色像素"
+    return (
+        (min(xs) + max(xs)) / 2,
+        (min(ys) + max(ys)) / 2,
+        sum(xs) / len(xs),
+        sum(ys) / len(ys),
+    )
 
 
 def _png(image: Image.Image) -> bytes:
@@ -244,6 +292,66 @@ def test_already_verified_is_ok_without_touching_the_page() -> None:
 # ---------------------------------------------------------------- 点击
 
 
+def test_analyze_separates_the_bbox_centre_from_the_centroid() -> None:
+    """``shumeiImage.ts:210-215``：``bx/by`` 是 bbox 中心，``cx/cy`` 是质心。"""
+    image = _asymmetric_scene()
+    bx, by, cx, cy = _red_geometry(image)
+    target = analyze_click_captcha(image, _PROMPT)
+    assert target is not None
+    assert target.bx == pytest.approx(bx)
+    assert target.by == pytest.approx(by)
+    assert target.cx == pytest.approx(cx)
+    assert target.cy == pytest.approx(cy)
+    # 夹具本身必须让两种"中心"分开，否则下面的点击测试没有区分力。
+    assert abs(target.bx - target.cx) > 1
+    assert abs(target.by - target.cy) > 1
+
+
+def test_clicks_the_bbox_centre_not_the_centroid_on_an_asymmetric_blob() -> None:
+    """``shumei.ts:117``：畸形色块点击的是 bbox 中心，不是质心。"""
+    target = analyze_click_captcha(_asymmetric_scene(), _PROMPT)
+    assert target is not None
+    page = _page(png_bytes=_png(_asymmetric_scene()))
+    assert run(shumei_solver.solve_shumei(page, Budget(3_000), poll_ms=1)) == "ok"
+    position = page.click_positions[0]
+    assert position["x"] == pytest.approx(target.bx)
+    assert position["y"] == pytest.approx(target.by)
+    # 明确排除质心：两者相差 >1px，改点 ``cx/cy`` 会落在这里。
+    assert abs(position["x"] - target.cx) > 1
+    assert abs(position["y"] - target.cy) > 1
+
+
+def test_click_position_uses_the_box_read_after_the_screenshot() -> None:
+    """``:117``：截图后元素尺寸变了，换算分母仍是分析过的 ``fitted`` 尺寸。"""
+    target = analyze_click_captcha(_asymmetric_scene(), _PROMPT)
+    assert target is not None
+    page = _page(png_bytes=_png(_asymmetric_scene()))
+
+    def shrink_after_screenshot(shot: _FakePage) -> None:
+        # 截图按 300×150 分析；点击前读到的却是缩小一半的盒子。
+        shot.widget.width, shot.widget.height = float(_W // 2), float(_H // 2)
+
+    page.on_screenshot = shrink_after_screenshot
+    assert run(shumei_solver.solve_shumei(page, Budget(3_000), poll_ms=1)) == "ok"
+    position = page.click_positions[0]
+    assert position["x"] == pytest.approx(target.bx * 0.5)
+    assert position["y"] == pytest.approx(target.by * 0.5)
+    assert abs(position["x"] - target.cx * 0.5) > 0.5
+
+
+def test_widget_id_change_after_the_screenshot_aborts_without_clicking() -> None:
+    """``:114``：点前 widget 被重建（``id`` 变了）→ 放弃，不点旧坐标。"""
+    page = _page()
+
+    def swap_id(shot: _FakePage) -> None:
+        shot.widget.id = "sm-root-2"
+
+    page.on_screenshot = swap_id
+    assert run(shumei_solver.solve_shumei(page, Budget(3_000), poll_ms=1)) == "captcha-required"
+    assert len(page.screenshots) == 1
+    assert page.clicks == []
+
+
 def test_clicks_the_bbox_center_of_the_smallest_blob() -> None:
     """``shumeiImage.ts:210-215`` + ``shumei.ts:117``：最小红块的 bbox 中心。"""
     page = _page()
@@ -297,6 +405,22 @@ def test_closed_popup_is_not_success() -> None:
     page.on_click = lambda target: setattr(target.widget, "visible", False)
     assert run(shumei_solver.solve_shumei(page, Budget(3_000), poll_ms=1)) == "captcha-required"
     assert len(page.clicks) == 1  # 关掉之后不再重试
+
+
+def test_verified_but_hidden_popup_is_not_success() -> None:
+    """``:125-126``：SDK 先置成功态再瞬间隐藏 → 仍不算通过。
+
+    这是真机高发态：任务 4 联调若证伪需反向放宽并同步改测试。
+    """
+    page = _page()
+
+    def verify_then_hide(target: _FakePage) -> None:
+        target.widget.verified = True
+        target.widget.visible = False
+
+    page.on_click = verify_then_hide
+    assert run(shumei_solver.solve_shumei(page, Budget(3_000), poll_ms=1)) == "captcha-required"
+    assert len(page.clicks) == 1  # 隐藏之后不再重试
 
 
 def test_rejected_round_with_a_new_image_retries_and_succeeds() -> None:
