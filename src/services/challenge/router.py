@@ -270,7 +270,9 @@ async def route_challenge(
     复核：仍有墙则降级为 ``blocked``，``reason`` 取 ``Wall.reason``。
 
     分派顺序：等待器表 → 求解器表 → 仍未接线的 ``PAGE_CAPTCHA_TYPES`` →
-    ``blocked``。两张表由不同执行者组成且互不重叠，覆盖参数只影响自己那张表。
+    ``blocked``。默认两张表由不同执行者组成且互不重叠，覆盖参数只影响自己那张表；
+    如果调用方通过覆盖参数让同一类型同时落进两张表，等待器优先（表顺序即语义），
+    不会再调用求解器。
     """
     challenge = detect_challenge_type(html, headers, status)
     if challenge == "none":
