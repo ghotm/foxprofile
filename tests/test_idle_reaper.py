@@ -1,4 +1,6 @@
 import asyncio
+import contextlib
+import time
 
 from src.services.browser.idle import ActivityTracker, IdleReaper
 
@@ -117,6 +119,46 @@ def test_a_failing_stop_does_not_block_the_other_profiles():
     assert launcher.stopped == ["bob"]
     assert tracker.last("alice") is None
     assert tracker.last("bob") is None
+
+
+def test_a_slow_stop_does_not_block_the_event_loop():
+    class SlowLauncher(FakeLauncher):
+        def stop_profile(self, name):
+            time.sleep(0.2)
+            return super().stop_profile(name)
+
+    tracker = ActivityTracker()
+    launcher = SlowLauncher()
+    reaper = IdleReaper(tracker, launcher, FakeGatekeeper(), lambda: 60)
+    tracker.touch("alice")
+    now = tracker.last("alice") + 60 * 60
+
+    async def run_sweep():
+        ticks = 0
+
+        async def ticker():
+            nonlocal ticks
+            while True:
+                await asyncio.sleep(0.01)
+                ticks += 1
+
+        task = asyncio.create_task(ticker())
+        try:
+            await asyncio.sleep(0.03)
+            before = ticks
+            released = await reaper.sweep_once(now=now)
+            after = ticks
+        finally:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+        return released, before, after
+
+    released, before, after = asyncio.run(run_sweep())
+
+    assert released == ["alice"]
+    assert launcher.stopped == ["alice"]
+    assert after > before
 
 
 def test_start_and_stop_are_idempotent():

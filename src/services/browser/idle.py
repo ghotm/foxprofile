@@ -121,7 +121,8 @@ class IdleReaper:
                 continue
 
             try:
-                self._launcher.stop_profile(name)
+                # stop_profile 在内部等进程退出，放到线程里执行以免阻塞事件循环。
+                await asyncio.to_thread(self._launcher.stop_profile, name)
                 logger.info("Released idle profile: %s", name)
             except Exception:
                 logger.exception("Idle reaper failed to stop profile %s", name)
