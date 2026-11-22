@@ -113,6 +113,27 @@ def test_small_blob_wins_over_the_large_one() -> None:
     assert analyze_click_captcha(scene, "点击图中最小的紫色物体", min_area=1) is None
 
 
+def test_morphological_close_merges_a_blob_split_by_a_hairline() -> None:
+    """5×5 闭运算填掉 1px 裂缝（源 ``shumeiImage.ts:279``）。
+
+    24×24 红块被一条 1px 背景线拦腰劈开：没有膨胀+腐蚀时是两个 24×11 / 24×12 的
+    小块，面积升序会选中上半边、bbox 中心偏到 ``y=25``；闭运算把它们合回一个整块，
+    面积恢复 24×24、中心回到 ``(51.5, 31.5)``。删掉形态学这一步，本测试必红。
+    """
+    image = Image.new("RGBA", (120, 80), (245, 245, 240, 255))
+    pixels = image.load()
+    for y in range(20, 44):
+        for x in range(40, 64):
+            pixels[x, y] = (220, 30, 40, 255)
+    for x in range(40, 64):
+        pixels[x, 31] = (245, 245, 240, 255)  # 1px 裂缝
+
+    target = analyze_click_captcha(image, SMALLEST_RED)
+    assert target is not None
+    assert target.area == 24 * 24
+    assert (target.bx, target.by) == (51.5, 31.5)
+
+
 def test_finds_small_red_square_like_the_source_test() -> None:
     """``shumei.test.ts:69-74``：10×10 画布里的 8×8 红块，``minArea=10``。"""
     target = analyze_click_captcha(_red_square(), SMALLEST_RED, s_min=0.1, v_min=0.1, min_area=10)

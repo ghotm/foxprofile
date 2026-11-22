@@ -208,7 +208,9 @@ def find_geetest_notch(
     还要乘轨道比例，<1px 的差别会被后续几何重读吃掉。
     """
     width, height = crop.size
-    piece_w = round(piece_half_w * 2 + 10)
+    # 用 floor(x+0.5) 对齐 JS ``Math.round``：Python 的 ``round`` 是银行家舍入，
+    # 半像素时会比源少 1px（同 ``shumei_image._round_half_up``）。
+    piece_w = math.floor(piece_half_w * 2 + 10 + 0.5)
     y_start = math.floor(height * _NOTCH_BAND_TOP)
     y_end = math.floor(height * _NOTCH_BAND_BOTTOM)
     if y_end <= y_start or width - _NOTCH_SIDE_MARGIN <= piece_w:
