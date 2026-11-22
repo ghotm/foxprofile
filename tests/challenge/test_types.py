@@ -1,4 +1,4 @@
-"""types: the shared vocabulary every later challenge module imports."""
+"""types：后续每个挑战模块都会导入的共享词汇表。"""
 
 from dataclasses import FrozenInstanceError
 from typing import get_args

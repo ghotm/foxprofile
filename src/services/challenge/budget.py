@@ -1,9 +1,8 @@
-"""A wall-clock budget: one deadline, sliced into per-step allowances.
+"""按真实经过时间计量的 budget：一个 deadline，可切成若干步的额度。
 
-The router hands every waiter a ``Budget`` instead of a bare millisecond count,
-so a waiter can carve out a sub-budget (``slice``) and the whole chain still
-shares one deadline. ``clock`` is injectable for deterministic tests; the
-default is ``time.monotonic``, which no wall-clock adjustment can jump.
+router 交给每个 waiter 的是一个 ``Budget``，而不是裸的毫秒数；这样 waiter 可以用
+``slice`` 切出一份子 budget，而整条链路仍共享同一个 deadline。``clock`` 可注入，
+用于确定性测试；默认是 ``time.monotonic``，系统时间调整不会让它跳变。
 """
 
 from __future__ import annotations
@@ -14,11 +13,10 @@ from collections.abc import Callable
 
 
 class Budget:
-    """A deadline measured from construction, in whole milliseconds.
+    """从构造时刻起算的 deadline，单位是整毫秒。
 
-    ``remaining`` floors, so it never reports time the caller does not have;
-    it is clamped at zero so an expired budget stays at zero instead of going
-    negative.
+    ``remaining`` 向下取整，因此绝不会报出调用方实际并不拥有的时间；结果在 0 处
+    截断，过期的 budget 停在 0 而不会变成负数。
     """
 
     __slots__ = ("_clock", "_deadline")
@@ -28,18 +26,22 @@ class Budget:
         self._deadline = clock() * 1000.0 + max(0, int(total_ms))
 
     def remaining(self) -> int:
-        """Milliseconds left, floored and never negative."""
+        """剩余毫秒数，向下取整且永不为负。"""
         return max(0, int(self._deadline - self._clock() * 1000.0))
 
     def expired(self) -> bool:
         return self.remaining() <= 0
 
     def slice(self, ms: int) -> Budget:
-        """A sub-budget of at most ``ms`` that also ends with this one."""
+        """切出一个最多 ``ms`` 毫秒的子 budget。
+
+        子 budget 共享同一个 clock，并且同样受当前 budget 的 deadline 约束，
+        因此永远不会比父 budget 活得更久。
+        """
         return Budget(min(max(0, int(ms)), self.remaining()), clock=self._clock)
 
     async def sleep(self, ms: int) -> None:
-        """Sleep for ``ms``, but never past the deadline; expired returns at once."""
+        """睡 ``ms`` 毫秒，但绝不越过 deadline；已过期则立即返回。"""
         delay_ms = min(max(0, int(ms)), self.remaining())
         if delay_ms <= 0:
             return

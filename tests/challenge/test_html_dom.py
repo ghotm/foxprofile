@@ -1,7 +1,7 @@
-"""html_dom: a forgiving lxml wrapper with browser-like query semantics.
+"""html_dom：带浏览器式查询语义的容错 lxml 包装。
 
-Every damaged input must come back as a queryable ``Doc`` instead of raising:
-the engine parses whatever a hostile server sent.
+任何损坏输入都必须返回可查询的 ``Doc``，而不是抛异常：引擎要解析恶意服务端
+发来的一切。
 """
 
 from src.services.challenge.html_dom import Doc, parse_html
@@ -53,7 +53,7 @@ def test_non_utf8_bytes_do_not_raise():
 def test_attribute_names_are_case_insensitive():
     doc = parse_html('<input type=HIDDEN NAME=q VALUE="the query">')
     element = doc.select("input")[0]
-    # lxml lowercases attribute names from HTML, as a browser's DOM does.
+    # lxml 会像浏览器 DOM 一样把 HTML 属性名转成小写。
     assert element.get("name") == "q"
     assert doc.has("input[name=q]")
     assert doc.has('input[value="the query"]')

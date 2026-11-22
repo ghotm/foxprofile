@@ -1,7 +1,7 @@
-"""Budget: deadline arithmetic, slicing and clamped sleeps.
+"""Budget：deadline 运算、切片以及受钳制的 sleep。
 
-The fake clock keeps the arithmetic deterministic; two tests use the real clock
-only to prove that a request longer than the remaining budget is clamped.
+fake clock 让算术保持确定性；只有两个用例使用真实 clock，仅用于证明"超过剩余
+budget 的请求会被钳制"。
 """
 
 import asyncio
@@ -15,7 +15,7 @@ def run(coro):
 
 
 class FakeClock:
-    """A monotonic clock the test advances by hand."""
+    """由测试手动推进的单调 clock。"""
 
     def __init__(self, now: float = 0.0) -> None:
         self.now = now
@@ -66,7 +66,7 @@ def test_slice_cannot_outlive_its_parent():
     assert parent.slice(5000).remaining() == 1000
     child = parent.slice(200)
     clock.advance(300)
-    # The child's own 200 ms window is over; the parent still has 700 ms.
+    # 子 budget 自己的 200 ms 窗口已经结束；父 budget 还剩 700 ms。
     assert child.expired() is True
     assert parent.remaining() == 700
 
@@ -77,7 +77,7 @@ def test_slice_of_an_expired_budget_is_expired():
 
 
 def test_sleep_clamped_to_remaining_and_never_negative():
-    # A 20 ms budget must not honour a 2000 ms request.
+    # 只有 20 ms 的 budget 不能兑现 2000 ms 的请求。
     b = Budget(total_ms=20)
     started = time.monotonic()
     run(b.sleep(2000))

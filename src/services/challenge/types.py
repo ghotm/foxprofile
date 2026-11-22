@@ -1,9 +1,8 @@
-"""The challenge vocabulary: what kind a wall is and how it ended.
+"""挑战（challenge）词汇表：墙属于哪种类型，以及它最终如何了结。
 
-The tuple order is the detection order the source project documents; later
-modules iterate it, so it is part of the contract, not an implementation
-detail. ``ChallengeType`` repeats the same 16 values as a ``Literal`` because
-``Literal`` cannot be built from a runtime tuple.
+元组的顺序就是源项目记录的检测顺序；后续模块会遍历它，因此顺序属于契约，
+而非实现细节。``ChallengeType`` 以 ``Literal`` 重复同样的 16 个取值，因为
+``Literal`` 无法由运行期元组构造。
 """
 
 from __future__ import annotations
@@ -49,17 +48,16 @@ CHALLENGE_TYPES: tuple[ChallengeType, ...] = (
     "none",
 )
 
-# The union of every waiter's resolution type in the source project.
+# 源项目里所有 waiter 的 resolution 类型的并集。
 Resolution = Literal["ok", "timeout", "blocked", "captcha-required", "ip-blocked"]
 
 
 @dataclass(frozen=True)
 class ChallengeOutcome:
-    """What the router settled on: the wall's kind and how it was resolved.
+    """router 最终确定的结果：墙的类型以及它是如何被解决的。
 
-    ``solved`` names the page-embedded captchas that were solved on the way
-    (for diagnostics and for the caller's reporting), ``reason`` is free text
-    for logs; neither takes part in routing decisions.
+    ``solved`` 记录途中解掉的页面内嵌 captcha 名称（供诊断和调用方汇报）,
+    ``reason`` 是留给日志的自由文本；两者都不参与路由决策。
     """
 
     type: ChallengeType

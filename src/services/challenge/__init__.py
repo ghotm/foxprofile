@@ -1,1 +1,1 @@
-"""Challenge (captcha / WAF wall) engine; the public API is exported in task 5."""
+"""挑战（captcha / WAF 墙）引擎；公开 API 在任务 5 才导出。"""
