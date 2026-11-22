@@ -1,15 +1,16 @@
-"""挑战检测与等待层（移植自 trawl 的 ``packages/tiers``）。
+"""挑战检测、等待与求解层（移植自 trawl 的 ``packages/tiers``）。
 
-这一层只有两类东西：**纯函数**和**轮询等待器**。前者从 HTML、响应头与状态码
-判定页面属于 16 类挑战中的哪一类（``ChallengeType``），后者用 ``Budget`` 计量
-时间、按厂商轮询页面是否已经通过。等待器只依赖 ``page`` 上少数几个方法
-（``waiters.base.WaitPage`` 描述的协议），不 import ``playwright``，也不依赖
-runner——浏览器对象由调用方传入。
+这一层有**纯函数**、**轮询等待器**与**触发式求解器**三类东西。前者从 HTML、
+响应头与状态码判定页面属于 16 类挑战中的哪一类（``ChallengeType``）；等待器用
+``Budget`` 计量时间、按厂商轮询页面是否已经过去；求解器只驱动页面内 widget 的
+JavaScript（Turnstile / ALTCHA / Friendly / CAP），不写回 DOM。两者都只依赖
+``page`` 上少数几个方法，不 import ``playwright``，也不依赖 runner——浏览器对象
+由调用方传入。
 
-本批只含检测、时间预算、cookie 快照与 7 个等待器，**不含点击求解与 PoW**：
-Cloudflare 的 shadow DOM/坐标点击、ALTCHA/Friendly/CAP 的页面内 solver、
-GeeTest/Shumei 的多模态求解都在后续批次（M3–M5），接线到 REST/MCP 同样在
-后续批次。因此本包目前对用户不可见，也不改变任何现有 API 行为。
+本批（M4）已有：检测、时间预算、cookie 快照、7 个等待器、Cloudflare 点击链、
+Turnstile 独立 widget 等待器，以及 ALTCHA / Friendly / CAP 的求解器与本地 PoW
+运行时（子进程 + 硬超时）。hCaptcha / reCAPTCHA / GeeTest / 数美、以及 2Captcha
+profiles 仍在后续批次；接线到 REST/MCP 也不在本包内。
 """
 
 from __future__ import annotations
@@ -58,6 +59,8 @@ from .detect import (
     is_cloudflare_page,
 )
 from .html_dom import Doc, parse_html
+from .pow import prewarm
+from .solvers import solve_altcha, solve_cap, solve_friendly
 from .types import CHALLENGE_TYPES, ChallengeOutcome, ChallengeType, Resolution
 from .waiters import (
     wait_akamai,
@@ -67,6 +70,7 @@ from .waiters import (
     wait_datadome,
     wait_ddosguard,
     wait_imperva,
+    wait_turnstile_widget,
     wait_visible,
 )
 
@@ -136,4 +140,11 @@ __all__ = [
     "wait_datadome",
     "wait_anubis",
     "wait_visible",
+    "wait_turnstile_widget",
+    # solvers
+    "solve_altcha",
+    "solve_friendly",
+    "solve_cap",
+    # pow
+    "prewarm",
 ]

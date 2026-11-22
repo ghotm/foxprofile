@@ -13,6 +13,7 @@ from .cloudflare import wait_cloudflare
 from .datadome import wait_datadome
 from .ddosguard import wait_ddosguard
 from .imperva import wait_imperva
+from .turnstile_widget import wait_turnstile_widget
 from .visible import wait_visible
 
 __all__ = [
@@ -23,5 +24,6 @@ __all__ = [
     "wait_datadome",
     "wait_ddosguard",
     "wait_imperva",
+    "wait_turnstile_widget",
     "wait_visible",
 ]

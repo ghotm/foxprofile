@@ -1,8 +1,9 @@
 """``route_challenge`` 的分派契约。
 
-这里只验证"谁来做"和"做完之后如何定案"：每种挑战类型必须交给正确的等待器，
-页面内嵌 widget 一律不碰等待器，等待器报 ``ok`` 之后还要用页面现状复核一次。
-等待器本身的行为由 ``tests/challenge/test_waiters.py`` 覆盖。
+这里只验证"谁来做"和"做完之后如何定案"：每种挑战类型必须交给正确的等待器
+或求解器，还没接线的页面内 widget 直接报 ``captcha-required``，等待器/求解器
+报 ``ok`` 之后还要用页面现状复核一次。等待器与求解器本身的行为分别由
+``tests/challenge/test_waiters.py`` 与 ``test_solver_*.py`` 覆盖。
 """
 
 from __future__ import annotations
@@ -12,7 +13,13 @@ import asyncio
 import pytest
 
 from src.services.challenge import CHALLENGE_TYPES, Budget, ChallengeOutcome
-from src.services.challenge.router import DEFAULT_WAITERS, PAGE_CAPTCHA_TYPES, route_challenge
+from src.services.challenge import router as challenge_router
+from src.services.challenge.router import (
+    DEFAULT_SOLVERS,
+    DEFAULT_WAITERS,
+    PAGE_CAPTCHA_TYPES,
+    route_challenge,
+)
 from tests.challenge.fixtures import (
     akamai,
     anubis,
@@ -28,18 +35,65 @@ from tests.challenge.fixtures import cloudflare as cf
 URL = "https://example.test/page"
 
 
+class FakeMouse:
+    """CAP 的点击路径按坐标点 shadow DOM 里的 trigger。"""
+
+    def __init__(self) -> None:
+        self.clicks: list[tuple[float, float]] = []
+
+    async def click(self, x: float, y: float) -> None:
+        self.clicks.append((x, y))
+
+
 class FakePage:
-    """只提供 router 用得到的页面表面。"""
+    """只提供 router 用得到的页面表面。
+
+    ``evaluate`` 按脚本里的 ``foxprofile:challenge:<name>`` 标记返回"已经通过"
+    的状态，因此四个求解器都能在 router 测试里真的跑到 ``ok``。
+    """
 
     def __init__(self, html: str = "", url: str = URL) -> None:
         self.url = url
         self.html = html
+        self.mouse = FakeMouse()
+        self.scripts: list[str] = []
 
     async def content(self) -> str:
         return self.html
 
     async def title(self) -> str:
         return "T"
+
+    async def evaluate(self, script: str, arg: object = None) -> object:
+        self.scripts.append(script)
+        if "altcha-state" in script:
+            return {"present": True, "verified": True, "canVerify": True}
+        if "friendly-state" in script:
+            return {
+                "present": True,
+                "verified": True,
+                "canStart": True,
+                "hasLegacyControl": False,
+                "puzzle": "",
+            }
+        if "cap-state" in script:
+            return {
+                "present": True,
+                "widgets": [
+                    {
+                        "index": 0,
+                        "hasToken": True,
+                        "canSolve": True,
+                        "hasTrigger": False,
+                        "triggerDisabled": False,
+                    }
+                ],
+            }
+        if "cf-turnstile-response" in script:
+            return {"present": True, "value": "turnstile-token-value"}
+        if "turnstile.getResponse" in script:
+            return ""
+        return None
 
 
 class ExplodingContentPage(FakePage):
@@ -57,6 +111,7 @@ def run_route(
     page: FakePage | None = None,
     click_enabled: bool = False,
     waiters: dict | None = None,
+    solvers: dict | None = None,
     budget: Budget | None = None,
 ) -> ChallengeOutcome:
     return asyncio.run(
@@ -69,6 +124,7 @@ def run_route(
             html=html,
             click_enabled=click_enabled,
             waiters=waiters,
+            solvers=solvers,
         )
     )
 
@@ -98,10 +154,39 @@ def idle_waiters() -> tuple[dict, list[str]]:
     return {name: waiter for name in DEFAULT_WAITERS}, calls
 
 
+def recording_solvers(resolution: str = "ok") -> tuple[dict, list[tuple[str, object]]]:
+    """每个求解器都记录自己被调用（以及拿到的 click），返回同一个 resolution。"""
+    calls: list[tuple[str, object]] = []
+
+    def make(name: str):
+        async def solver(page, budget, *, url, headers, click):
+            calls.append((name, click))
+            return resolution
+
+        return solver
+
+    return {name: make(name) for name in DEFAULT_SOLVERS}, calls
+
+
+def idle_solvers() -> tuple[dict, list[str]]:
+    """任何求解器被调用都算分派错误。"""
+    calls: list[str] = []
+
+    async def solver(page, budget, *, url, headers, click):
+        calls.append("called")
+        raise AssertionError("no solver may run for this challenge type")
+
+    return {name: solver for name in DEFAULT_SOLVERS}, calls
+
+
 def test_every_challenge_type_is_covered() -> None:
-    """16 类都必须有归宿：等待器、页面内 captcha 直报，或 none。"""
-    covered = set(DEFAULT_WAITERS) | set(PAGE_CAPTCHA_TYPES) | {"none"}
+    """16 类都必须有归宿：等待器、求解器、直报 captcha，或 none。"""
+    covered = set(DEFAULT_WAITERS) | set(DEFAULT_SOLVERS) | set(PAGE_CAPTCHA_TYPES) | {"none"}
     assert covered == set(CHALLENGE_TYPES)
+    # 两张表不能重叠：一个类型只能有一个执行者，否则"先查哪张表"就成了隐式契约。
+    assert not set(DEFAULT_WAITERS) & set(DEFAULT_SOLVERS)
+    assert not set(DEFAULT_WAITERS) & set(PAGE_CAPTCHA_TYPES)
+    assert not set(DEFAULT_SOLVERS) & set(PAGE_CAPTCHA_TYPES)
 
 
 def test_none_returns_immediately_without_a_waiter() -> None:
@@ -189,26 +274,151 @@ def test_click_callback_is_cloudflare_only() -> None:
 
 
 @pytest.mark.parametrize(
+    ("challenge_type", "html", "status", "marker"),
+    [
+        ("cloudflare-turnstile", cf.CF_TURNSTILE_MARKUP[0], 200, "cf-turnstile-response"),
+        ("altcha", pow.ALTCHA_WIDGET_HTML, 200, "altcha-state"),
+        ("friendly-captcha", pow.FRIENDLY_CAPTCHA_WIDGET_HTML, 200, "friendly-state"),
+        ("cap", '<cap-widget data-cap-api-endpoint="/api/"></cap-widget>', 200, "cap-state"),
+    ],
+)
+def test_page_widgets_go_to_their_solver(challenge_type, html, status, marker) -> None:
+    """四类 widget 走各自的求解器：真的跑到 ok，且只碰各自的探针脚本。"""
+    waiters, waiter_calls = idle_waiters()
+    page = FakePage("<html><title>Owned</title><body>real content</body></html>")
+
+    outcome = run_route(html, status=status, waiters=waiters, page=page)
+
+    assert outcome == ChallengeOutcome(challenge_type, "ok")
+    assert waiter_calls == []
+    # 求解器确实执行过：对应标记的 evaluate 脚本被发到了页面上。
+    assert any(marker in script for script in page.scripts), page.scripts
+
+
+@pytest.mark.parametrize(
     ("challenge_type", "html", "status"),
     [
-        ("cloudflare-turnstile", cf.CF_TURNSTILE_MARKUP[0], 200),
         ("hcaptcha", '<div class="h-captcha"></div>', 200),
         ("recaptcha", '<div class="g-recaptcha" data-sitekey="owned"></div>', 200),
-        ("cap", '<cap-widget data-cap-api-endpoint="/api/"></cap-widget>', 200),
         ("shumei", '<div class="smCaptcha"></div>', 200),
-        ("altcha", pow.ALTCHA_WIDGET_HTML, 200),
-        ("friendly-captcha", pow.FRIENDLY_CAPTCHA_WIDGET_HTML, 200),
         ("duckduckgo", duckduckgo.DUCKDUCKGO_ANOMALY_CHALLENGE, 202),
     ],
 )
-def test_page_widgets_report_captcha_required_without_a_waiter(
+def test_page_widgets_without_a_solver_report_captcha_required(
     challenge_type, html, status
 ) -> None:
-    """页面内 widget 不是墙：M3 不解，直接报 captcha-required，绝不进等待器。"""
-    waiters, calls = idle_waiters()
-    outcome = run_route(html, status=status, waiters=waiters)
+    """还没接线的 widget（M5）：直接报 captcha-required，绝不进任何执行者。"""
+    waiters, waiter_calls = idle_waiters()
+    solvers, solver_calls = idle_solvers()
+    outcome = run_route(html, status=status, waiters=waiters, solvers=solvers)
     assert outcome == ChallengeOutcome(challenge_type, "captcha-required")
-    assert calls == []
+    assert waiter_calls == []
+    assert solver_calls == []
+
+
+@pytest.mark.parametrize(
+    ("challenge_type", "html", "status"),
+    [
+        ("cloudflare-turnstile", cf.CF_TURNSTILE_MARKUP[0], 200),
+        ("altcha", pow.ALTCHA_WIDGET_HTML, 200),
+        ("friendly-captcha", pow.FRIENDLY_CAPTCHA_WIDGET_HTML, 200),
+        ("cap", '<cap-widget data-cap-api-endpoint="/api/"></cap-widget>', 200),
+    ],
+)
+def test_solver_captcha_required_is_not_retried(challenge_type, html, status) -> None:
+    """求解器说需要人工就是定论：只调一次，不重试、不空转预算。"""
+    solvers, calls = recording_solvers("captcha-required")
+    outcome = run_route(html, status=status, solvers=solvers)
+
+    assert outcome == ChallengeOutcome(challenge_type, "captcha-required")
+    assert len(calls) == 1
+
+
+def test_turnstile_click_is_offered_only_when_enabled() -> None:
+    solvers, calls = recording_solvers()
+    clean = "<html><title>Owned</title><body>real content</body></html>"
+
+    enabled = run_route(
+        cf.CF_TURNSTILE_MARKUP[0],
+        status=200,
+        click_enabled=True,
+        solvers=solvers,
+        page=FakePage(clean),
+    )
+    assert enabled.resolution == "ok"
+    assert callable(calls[0][1])
+
+    disabled = run_route(
+        cf.CF_TURNSTILE_MARKUP[0],
+        status=200,
+        click_enabled=False,
+        solvers=solvers,
+        page=FakePage(clean),
+    )
+    assert disabled.resolution == "ok"
+    assert calls[1][1] is None
+    assert [name for name, _ in calls] == ["cloudflare-turnstile", "cloudflare-turnstile"]
+
+
+def test_turnstile_click_disables_the_keyboard(monkeypatch: pytest.MonkeyPatch) -> None:
+    """源 Turnstile 明确 ``allowKeyboard=false``：点击链必须照此传入。"""
+    seen: dict[str, object] = {}
+
+    async def fake_click(page, budget, *, allow_keyboard: bool = True):
+        seen["allow_keyboard"] = allow_keyboard
+        return None
+
+    monkeypatch.setattr(challenge_router, "click_cloudflare", fake_click)
+    solvers, calls = recording_solvers()
+    run_route(
+        cf.CF_TURNSTILE_MARKUP[0],
+        status=200,
+        click_enabled=True,
+        solvers=solvers,
+        page=FakePage("<html><body>fresh</body></html>"),
+    )
+
+    assert asyncio.run(calls[0][1]()) is None
+    assert seen == {"allow_keyboard": False}
+
+
+@pytest.mark.parametrize(
+    ("challenge_type", "html", "status"),
+    [
+        ("cloudflare-turnstile", cf.CF_TURNSTILE_MARKUP[0], 200),
+        ("altcha", pow.ALTCHA_WIDGET_HTML, 200),
+        ("friendly-captcha", pow.FRIENDLY_CAPTCHA_WIDGET_HTML, 200),
+        ("cap", '<cap-widget data-cap-api-endpoint="/api/"></cap-widget>', 200),
+    ],
+)
+def test_solver_exception_degrades_to_captcha_required(challenge_type, html, status) -> None:
+    """求解器抛错不能冒泡到 REST：记 debug、交回人工，也不做终态复核。"""
+
+    async def exploding(page, budget, *, url, headers, click):
+        raise RuntimeError("widget exploded")
+
+    solvers = {name: exploding for name in DEFAULT_SOLVERS}
+    outcome = run_route(
+        html,
+        status=status,
+        solvers=solvers,
+        page=ExplodingContentPage(html),
+    )
+
+    assert outcome == ChallengeOutcome(challenge_type, "captcha-required")
+
+
+def test_solver_ok_still_behind_a_wall_is_downgraded_to_blocked() -> None:
+    """求解器说通过不算数：页面现状仍有墙 → blocked（复用终态复核）。"""
+    solvers, _ = recording_solvers("ok")
+    outcome = run_route(
+        pow.ALTCHA_WIDGET_HTML,
+        status=200,
+        solvers=solvers,
+        # 求解结束后页面仍是 Cloudflare 挑战页（challenge 脚本还在）。
+        page=FakePage(cf.CF_CHL_OPT_SCRIPT),
+    )
+    assert outcome == ChallengeOutcome("altcha", "blocked", reason="cloudflare-wall")
 
 
 @pytest.mark.parametrize("resolution", ["timeout", "ip-blocked", "captcha-required", "blocked"])

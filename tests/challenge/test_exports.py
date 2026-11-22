@@ -55,7 +55,10 @@ REQUIRED_BY_MODULE: dict[str, tuple[str, ...]] = {
         "wait_datadome",
         "wait_anubis",
         "wait_visible",
+        "wait_turnstile_widget",
     ),
+    "solvers": ("solve_altcha", "solve_friendly", "solve_cap"),
+    "pow": ("prewarm",),
 }
 
 
@@ -84,18 +87,33 @@ def test_all_has_no_duplicates() -> None:
     assert len(challenge.__all__) == len(set(challenge.__all__))
 
 
-def test_import_does_not_pull_playwright() -> None:
-    """挑战层是纯逻辑；导入它不能把 playwright 带进进程。"""
+def test_turnstile_widget_waiter_is_exported_by_waiters() -> None:
+    """独立 widget 等待器既在子包里，也从包根导出。"""
+    from src.services.challenge import waiters
+
+    assert callable(waiters.wait_turnstile_widget)
+    assert "wait_turnstile_widget" in waiters.__all__
+
+
+def test_import_does_not_pull_playwright_or_start_processes() -> None:
+    """挑战层是纯逻辑：导入它不能把 playwright 带进进程，也不能起子进程。
+
+    ``pow`` 的 multiprocessing/forkserver 只在 ``run_pow``/``prewarm`` 被**调用**
+    时才工作；import 阶段只登记 forkserver 的 preload 名单。
+    """
     root = Path(__file__).resolve().parents[2]
     result = subprocess.run(
         [
             sys.executable,
             "-c",
-            "import src.services.challenge, sys; print('playwright' in sys.modules)",
+            "import multiprocessing, sys\n"
+            "import src.services.challenge\n"
+            "print('playwright' in sys.modules)\n"
+            "print(len(multiprocessing.active_children()))",
         ],
         cwd=root,
         capture_output=True,
         text=True,
         check=True,
     )
-    assert result.stdout.strip() == "False"
+    assert result.stdout.split() == ["False", "0"]
