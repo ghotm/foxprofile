@@ -124,6 +124,7 @@ class ProfileManager:
                     "engine": _engine_or_default(p_data.get("engine")),
                     "novnc": bool(p_data.get("novnc", False)),
                     "captcha": bool(p_data.get("captcha", False)),
+                    "click_stealth": bool(p_data.get("click_stealth", False)),
                 }
                 self.profiles[name] = Profile(**clean_data)
                 loaded += 1
@@ -179,6 +180,7 @@ class ProfileManager:
         engine: str = "camoufox",
         novnc: bool = False,
         captcha: bool = False,
+        click_stealth: bool = False,
     ) -> bool:
         with self._lock:
             if self._find_by_casefold(name) is not None:
@@ -199,6 +201,7 @@ class ProfileManager:
                 engine=engine,
                 novnc=novnc,
                 captcha=captcha,
+                click_stealth=click_stealth,
             )
             self.save_profiles()
             logger.info("Created profile: %s", name)
@@ -214,6 +217,7 @@ class ProfileManager:
         new_locale: str | None = None,
         novnc: bool = False,
         captcha: bool = False,
+        click_stealth: bool = False,
     ) -> bool:
         """Replace every field; a None/empty timezone or locale means automatic."""
         with self._lock:
@@ -264,6 +268,7 @@ class ProfileManager:
             profile.locale = new_locale or None
             profile.novnc = novnc
             profile.captcha = captcha
+            profile.click_stealth = click_stealth
 
             if new_name != original_name:
                 del self.profiles[original_name]

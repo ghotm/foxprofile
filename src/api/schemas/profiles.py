@@ -18,6 +18,10 @@ class ProfileCreate(BaseModel):
     )
     novnc: bool = Field(False, description="Expose the browser over noVNC")
     captcha: bool = Field(False, description="Solve CAPTCHAs in the page")
+    click_stealth: bool = Field(
+        False,
+        description="Launch with Camoufox forceScopeAccess so challenge clicks can read closed shadow roots",
+    )
 
 
 class ProfileUpdate(BaseModel):
@@ -31,6 +35,10 @@ class ProfileUpdate(BaseModel):
     engine: str | None = Field(None, description="Cannot be changed; only the current value")
     novnc: bool | None = Field(None, description="Expose the browser over noVNC")
     captcha: bool | None = Field(None, description="Solve CAPTCHAs in the page")
+    click_stealth: bool | None = Field(
+        None,
+        description="Launch with Camoufox forceScopeAccess so challenge clicks can read closed shadow roots",
+    )
 
 
 class ProfileResponse(BaseModel):
@@ -42,6 +50,7 @@ class ProfileResponse(BaseModel):
     engine: str = "camoufox"
     novnc: bool = False
     captcha: bool = False
+    click_stealth: bool = False
     data_dir: str
     is_running: bool
 

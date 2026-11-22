@@ -38,6 +38,7 @@ def _run(
     tracker,
     action: str,
     params: dict[str, Any] | None = None,
+    timeout: float = 60,
 ) -> Any:
     require_profile(name, pm)
     if bl.is_locked(name):
@@ -47,7 +48,7 @@ def _run(
     # though no WebSocket client is attached.
     tracker.touch(name)
     try:
-        return bl.control(name, action, params or {})
+        return bl.control(name, action, params or {}, timeout=timeout)
     except BrowserControlError as e:
         raise HTTPException(status_code=e.status, detail=str(e)) from e
 
@@ -59,8 +60,15 @@ _AT = Depends(get_activity_tracker)
 
 @router.post("/navigate")
 def navigate(name: str, body: NavigateRequest, pm=_PM, bl=_BL, tracker=_AT) -> dict:
-    """Open a URL (http, https or about:) in the active tab."""
-    return _run(name, pm, bl, tracker, "navigate", body.model_dump())
+    """Open a URL (http, https or about:) in the active tab.
+
+    `handle_challenge=true` waits out a detected bot challenge before returning
+    and adds a `challenge` key (type, resolution, solved, reason).
+    """
+    # 挑战预算 45 秒，加上 goto 与终态复核，可能超过默认的 60 秒动作超时：
+    # 唯一需要放宽的动作，避免慢站点返回 504 而不是带 resolution 的结果。
+    timeout = 90 if body.handle_challenge else 60
+    return _run(name, pm, bl, tracker, "navigate", body.model_dump(), timeout=timeout)
 
 
 @router.post("/back")

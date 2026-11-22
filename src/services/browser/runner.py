@@ -166,6 +166,24 @@ def geo_overrides(timezone: str, locale: str) -> dict:
     return options
 
 
+def _apply_click_stealth(options: dict, profile: Profile) -> dict:
+    """开启 click_stealth 时给启动参数注入 forceScopeAccess。
+
+    forceScopeAccess 让 page.evaluate 在 system principal 的沙箱里执行，
+    才能读到 closed shadow root（Element.shadowRootUnl）。它同时让页面上的
+    求值代码带上 chrome 权限，所以只在 per-profile 显式开启时注入；
+    开关关闭时原样返回，不新增任何键。
+    """
+    if not getattr(profile, "click_stealth", False):
+        return options
+    merged = dict(options)
+    # 权限提升会让 Camoufox 发出 LeakWarning，这个键明确表示已知情。
+    merged["i_know_what_im_doing"] = True
+    # 已有的 config 键必须保留（例如 geo_overrides 里的 timezone）。
+    merged["config"] = {**(merged.get("config") or {}), "forceScopeAccess": True}
+    return merged
+
+
 def exit_ip(proxy_str: str) -> str:
     """The exit IP Camoufox's geoip should use, looked up with DNS through the proxy.
 
@@ -311,6 +329,7 @@ async def run_ws(
         if proxy_config:
             launch_config["proxy"] = proxy_config
 
+        launch_config = _apply_click_stealth(launch_config, profile)
         options = build_server_options(
             launch_options(**launch_config), profile_dir, virtual_display
         )
@@ -342,7 +361,10 @@ async def run_ws(
                 return 0
 
             control_runner, port, token = await control.serve(
-                context, initial_page=own_page, captcha=profile.captcha
+                context,
+                initial_page=own_page,
+                captcha=profile.captcha,
+                click_stealth=profile.click_stealth,
             )
             _safe_print(f"CONTROL:{port}:{token}")
             # Only now is the URL safe to publish: the launcher registers it in
@@ -471,6 +493,7 @@ async def run_browser(
                 )
             else:
                 xvfb.record(display.proc.pid, launch_config["virtual_display"])
+        launch_config = _apply_click_stealth(launch_config, profile)
         async with AsyncCamoufox(**launch_config) as context:
             if not context.pages:
                 await context.new_page()
@@ -494,7 +517,11 @@ async def run_browser(
             context.on("page", watch)
             context.on("close", lambda: close_event.set())
 
-            control_runner, port, token = await control.serve(context, captcha=profile.captcha)
+            control_runner, port, token = await control.serve(
+                context,
+                captcha=profile.captcha,
+                click_stealth=profile.click_stealth,
+            )
             # CONTROL must precede BROWSER_STARTED: the launcher reports the
             # profile ready on BROWSER_STARTED and callers may control it at once.
             _safe_print(f"CONTROL:{port}:{token}")

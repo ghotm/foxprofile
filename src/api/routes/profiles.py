@@ -116,6 +116,7 @@ def create_profile(
         body.engine,
         body.novnc,
         body.captcha,
+        body.click_stealth,
     ):
         raise HTTPException(status_code=409, detail="Profile already exists")
 
@@ -163,8 +164,10 @@ def update_profile(
     # An explicit null flag means "keep the current value", like an unset field.
     new_novnc = supplied.get("novnc")
     new_captcha = supplied.get("captcha")
+    new_click_stealth = supplied.get("click_stealth")
     new_novnc = profile.novnc if new_novnc is None else new_novnc
     new_captcha = profile.captcha if new_captcha is None else new_captcha
+    new_click_stealth = profile.click_stealth if new_click_stealth is None else new_click_stealth
 
     if "name" in supplied:
         valid, msg = validate_profile_name(new_name)
@@ -199,6 +202,7 @@ def update_profile(
         new_locale or None,
         new_novnc,
         new_captcha,
+        new_click_stealth,
     ):
         raise HTTPException(status_code=409, detail="Update failed (name conflict?)")
 

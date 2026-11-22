@@ -18,6 +18,9 @@ class Profile:
     novnc: bool = False
     # Solve CAPTCHAs in the page through the captcha addon.
     captcha: bool = False
+    # 开启后浏览器以 Camoufox 的 forceScopeAccess 启动，供挑战点击读取
+    # closed shadow root；默认关闭，修改后需要重启 profile 才会生效。
+    click_stealth: bool = False
 
     def to_dict(self) -> dict:
         return asdict(self)

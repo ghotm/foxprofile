@@ -534,7 +534,7 @@ class FakeLauncher:
     def is_locked(self, name):
         return False
 
-    def control(self, name, action, params=None):
+    def control(self, name, action, params=None, timeout=60):
         self.calls.append((name, action, params))
         fallback = (
             {"type": "turnstile"}

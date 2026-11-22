@@ -7,6 +7,7 @@ stdout as "CONTROL:<port>:<token>" so the launcher can forward API calls.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import re
 import secrets
@@ -18,11 +19,20 @@ from aiohttp import web
 from src.core import config
 from src.services.browser import captcha
 from src.services.browser.captcha import SUPPORTED
+from src.services.challenge import Budget
+from src.services.challenge import router as challenge_router
 
 ALLOWED_SCHEMES = ("http", "https", "about")
 MAX_FULL_PAGE_HEIGHT = 16_384
 MAX_TEXT = 40_000
 TOKEN_HEADER = "X-Control-Token"
+# 一次 navigate 允许花在挑战上的总时间。45s 是 trawl 的默认等待窗口
+# （``tiers`` 的 DEFAULT_TIMEOUT_MS = 45_000），与它保持一致，调用方的
+# HTTP 超时（launcher 默认 60s）仍留有一次导航与收尾的余量。
+CHALLENGE_BUDGET_MS = 45_000
+# 读取 goto 响应元数据（状态码 / 响应头）的等待上限：响应对象在导航后可能
+# 已经失效，读不到就算没有，不能因此让 navigate 失败。
+RESPONSE_META_TIMEOUT_S = 5.0
 
 
 class ControlError(Exception):
@@ -75,7 +85,13 @@ def _truncate(text: str, limit: int) -> tuple[str, bool]:
 class PageController:
     """Executes control actions against a Playwright BrowserContext."""
 
-    def __init__(self, context: Any, initial_page: Any = None, captcha: bool = False) -> None:
+    def __init__(
+        self,
+        context: Any,
+        initial_page: Any = None,
+        captcha: bool = False,
+        click_stealth: bool = False,
+    ) -> None:
         self._context = context
         # A shared context belongs to every attached client: the runner passes
         # the page it opened for itself so actions never land in someone
@@ -84,6 +100,9 @@ class PageController:
         # The profile's captcha switch: detect/solve refuse to run without it,
         # because the browser must have been launched with the captcha addon.
         self._captcha = captcha
+        # The profile's click_stealth switch: only a browser launched with
+        # forceScopeAccess can read closed shadow roots for a challenge click.
+        self._click_stealth = click_stealth
 
     # --- page selection ---------------------------------------------------
 
@@ -105,10 +124,73 @@ class PageController:
 
     # --- actions ----------------------------------------------------------
 
-    async def navigate(self, url: str, wait_until: str = "load") -> dict[str, Any]:
+    async def navigate(
+        self, url: str, wait_until: str = "load", handle_challenge: bool = False
+    ) -> dict[str, Any]:
+        """Open a URL; with ``handle_challenge`` also wait out a detected wall.
+
+        The challenge pass only ever **adds** a ``challenge`` key: the plain
+        result keeps its ``url``/``title`` shape and call sequence, so callers
+        that do not opt in see exactly the old behaviour.
+        """
         page = await self._page()
-        await page.goto(_check_url(url), wait_until=wait_until)
-        return await self._describe(page)
+        target = _check_url(url)
+        response = await page.goto(target, wait_until=wait_until)
+        if not handle_challenge:
+            return await self._describe(page)
+
+        described = await self._describe(page)
+        status, headers = await self._response_meta(response)
+        outcome = await challenge_router.route_challenge(
+            page,
+            Budget(total_ms=CHALLENGE_BUDGET_MS),
+            # 等待器用 target 而不是 page.url：Cloudflare 通过后会回到原地址，
+            # 拿挑战页自己的 URL 再导航一次只会原地打转。
+            url=target,
+            headers=headers,
+            status=status,
+            html=await self._content(page),
+            # 归属互斥：captcha 开启时 Cloudflare 交给 playwright-captcha，
+            # 我们连点击都不尝试，避免两条链路抢同一个 checkbox。
+            click_enabled=self._click_stealth and not self._captcha,
+        )
+        return {
+            **described,
+            "challenge": {
+                "type": outcome.type,
+                "resolution": outcome.resolution,
+                "solved": list(outcome.solved),
+                "reason": outcome.reason,
+            },
+        }
+
+    async def _response_meta(self, response: Any) -> tuple[int | None, dict[str, str] | None]:
+        """goto 响应的状态码与响应头；任何一步取不到都降级为 None。
+
+        ``page.goto`` 在 ``about:`` 页面或导航被重定向接管时返回 None，响应
+        对象本身也可能在导航后失效；挑战检测能接受缺失的信号，navigate 不能
+        因此报错。
+        """
+        if response is None:
+            return None, None
+        try:
+            status = int(response.status)
+        except Exception:
+            status = None
+        try:
+            headers = await asyncio.wait_for(
+                response.all_headers(), timeout=RESPONSE_META_TIMEOUT_S
+            )
+        except Exception:
+            headers = None
+        return status, headers
+
+    async def _content(self, page: Any) -> str:
+        """当前页面 HTML；导航中读不到就当作空文档（检测层接受空串）。"""
+        try:
+            return await page.content()
+        except Exception:
+            return ""
 
     async def back(self) -> dict[str, Any]:
         page = await self._page()
@@ -315,11 +397,19 @@ def build_app(controller: PageController, token: str) -> web.Application:
 
 
 async def serve(
-    context: Any, initial_page: Any = None, captcha: bool = False
+    context: Any,
+    initial_page: Any = None,
+    captcha: bool = False,
+    click_stealth: bool = False,
 ) -> tuple[web.AppRunner, int, str]:
     """Start the control server for a context. Returns (runner, port, token)."""
     token = secrets.token_urlsafe(24)
-    controller = PageController(context, initial_page=initial_page, captcha=captcha)
+    controller = PageController(
+        context,
+        initial_page=initial_page,
+        captcha=captcha,
+        click_stealth=click_stealth,
+    )
     runner = web.AppRunner(build_app(controller, token), access_log=None)
     await runner.setup()
     site = web.TCPSite(runner, "127.0.0.1", 0)

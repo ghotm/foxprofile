@@ -197,7 +197,7 @@ def test_ws_url_is_published_after_hooks_and_control(monkeypatch, capsys):
     page = _FakePage()
     browser = _FakeBrowser(pages=[page])
 
-    async def fake_serve(context, initial_page=None, captcha=False):
+    async def fake_serve(context, initial_page=None, captcha=False, click_stealth=False):
         # Ends the session once the runner is listening, so the wait returns.
         asyncio.get_running_loop().call_soon(context.handlers["close"])
         return _FakeControlRunner(), 4321, "tok"
