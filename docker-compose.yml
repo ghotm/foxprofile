@@ -21,8 +21,9 @@ services:
       FOXPROFILE_PUBLIC_WS_HOST: "${FOXPROFILE_PUBLIC_WS_HOST:-}"
       # Shared WebSocket port inside the container (host mapping above).
       FOXPROFILE_WS_PORT: "${FOXPROFILE_WS_PORT:-9300}"
-      # Xvfb screen size for profiles with noVNC enabled.
-      FOXPROFILE_NOVNC_RESOLUTION: "${FOXPROFILE_NOVNC_RESOLUTION:-1280x800x24}"
+      # Xvfb screen size for noVNC; empty derives it from the profile's
+      # fingerprint, a non-empty value overrides that.
+      FOXPROFILE_NOVNC_RESOLUTION: "${FOXPROFILE_NOVNC_RESOLUTION:-}"
       # 2Captcha key for reCAPTCHA v2/v3 and CutCaptcha; empty disables solving.
       FOXPROFILE_TWOCAPTCHA_API_KEY: "${FOXPROFILE_TWOCAPTCHA_API_KEY:-}"
       # UI language: en or vi. The panel reads FOXPROFILE_LANG (see README),

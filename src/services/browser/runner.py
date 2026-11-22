@@ -3,6 +3,7 @@ import contextlib
 import os
 import signal
 import sys
+from typing import Any
 
 sys.path.insert(
     0,
@@ -20,7 +21,7 @@ from src.models.profile import Profile
 from src.services.browser import control, novnc, session
 from src.services.browser import display as xvfb
 from src.services.browser.captcha import addons_for
-from src.services.browser.fingerprint import load_or_create
+from src.services.browser.fingerprint import display_geometry, load_or_create
 from src.services.browser.novnc import NovncHandles
 from src.services.browser.ws_launch import WsServer, build_server_options, spawn_server
 from src.services.proxy.geo_check import requests_proxy_url
@@ -238,6 +239,20 @@ def pin_geoip_locale(locale: str) -> None:
     SELECTOR.from_region = lambda region: pinned
 
 
+def novnc_screen(fingerprint_data: dict[str, Any] | None) -> str:
+    """noVNC 虚拟屏尺寸，优先级：显式环境变量 > 指纹推导 > 配置默认值。
+
+    Xvfb 屏必须等于指纹声明的设备像素（screen CSS * devicePixelRatio），
+    否则浏览器外框比屏大，noVNC 里只能看到被裁掉的一部分。显式设置
+    ``FOXPROFILE_NOVNC_RESOLUTION`` 的用户仍按自己的值来；只有环境变量
+    没设置（或为空）时才信任指纹，指纹不可用时回退到 ``NOVNC_RESOLUTION``。
+    """
+    explicit = os.environ.get("FOXPROFILE_NOVNC_RESOLUTION", "").strip()
+    if explicit:
+        return explicit
+    return display_geometry(fingerprint_data) or NOVNC_RESOLUTION or "1280x800x24"
+
+
 def load_profile(profile_name: str) -> Profile:
     """The stored profile, or a bare one when profiles.json has no entry (tests)."""
     try:
@@ -301,11 +316,20 @@ async def run_ws(
         # Blocking (up to ~30 s over a slow proxy), so off the event loop.
         ip = await asyncio.to_thread(exit_ip, proxy_str)
         await asyncio.to_thread(xvfb.sweep_stale)
+        # 指纹加载提前到这里：noVNC 的屏尺寸由它推导，同一次结果随后交给启动
+        # 参数，避免为了算尺寸多读一遍（首次启动也不能生成两份指纹）。
+        fingerprint_data = load_or_create(profile_dir, os_type)
         # noVNC watches a real window; the default 1x1 screen only hides one.
-        display = VirtualDisplay(screen=NOVNC_RESOLUTION) if profile.novnc else VirtualDisplay()
+        # 屏比指纹声明的设备像素小时窗口会被裁掉，所以尺寸按指纹推导。
+        if profile.novnc:
+            screen = novnc_screen(fingerprint_data)
+            display = VirtualDisplay(screen=screen)
+        else:
+            screen = None
+            display = VirtualDisplay()
         virtual_display = display.get()
         if profile.novnc:
-            novnc_handles = novnc.spawn(virtual_display, NOVNC_RESOLUTION)
+            novnc_handles = novnc.spawn(virtual_display, screen)
             # The launcher registers this endpoint and the panel links to it.
             _safe_print(f"NOVNC:{novnc_handles.web_port}:{novnc_handles.token}")
             xvfb.record(display.proc.pid, virtual_display, extra_pids=novnc_handles.pids)
@@ -315,7 +339,7 @@ async def run_ws(
         launch_config = {
             "headless": False,
             "os": os_type,
-            "fingerprint": load_or_create(profile_dir, os_type),
+            "fingerprint": fingerprint_data,
             "virtual_display": virtual_display,
             "addons": addons_for(profile),
             "main_world_eval": profile.captcha,
@@ -452,10 +476,11 @@ async def run_browser(
     try:
         # Inside the try like run_ws: a missing captcha addon must report
         # LAUNCH_FAILED rather than escape as a traceback.
+        fingerprint_data = load_or_create(profile_dir, os_type)
         launch_config = {
             "headless": HEADLESS,
             "os": os_type,
-            "fingerprint": load_or_create(profile_dir, os_type),
+            "fingerprint": fingerprint_data,
             "humanize": True,
             "block_images": False,
             "user_data_dir": profile_dir,
@@ -480,11 +505,17 @@ async def run_browser(
         pin_geoip_locale(launch_config["locale"])
         if HEADLESS == "virtual":
             await asyncio.to_thread(xvfb.sweep_stale)
-            display = VirtualDisplay()
+            # 与 run_ws 一致：noVNC 的 Xvfb 屏按指纹的设备像素推导。
+            if profile.novnc:
+                screen = novnc_screen(fingerprint_data)
+                display = VirtualDisplay(screen=screen)
+            else:
+                screen = None
+                display = VirtualDisplay()
             launch_config["headless"] = False
             launch_config["virtual_display"] = display.get()
             if profile.novnc:
-                novnc_handles = novnc.spawn(launch_config["virtual_display"], NOVNC_RESOLUTION)
+                novnc_handles = novnc.spawn(launch_config["virtual_display"], screen)
                 _safe_print(f"NOVNC:{novnc_handles.web_port}:{novnc_handles.token}")
                 xvfb.record(
                     display.proc.pid,

@@ -154,8 +154,10 @@ remote view useless for those sites.
 - **noVNC** is per profile and off by default. Tick **noVNC** when creating or
   editing a profile, restart it, then open
   `http://<host>:8000/p/<name>/vnc?token=<API token>`.
-  `FOXPROFILE_NOVNC_RESOLUTION` (default `1280x800x24`) sets the virtual screen
-  size. noVNC needs `HEADLESS=virtual`, which the image already sets.
+  The virtual screen size is derived from the profile's fingerprint (screen CSS
+  size × devicePixelRatio), so the browser window is never cropped;
+  `FOXPROFILE_NOVNC_RESOLUTION` overrides it only when set explicitly (fallback
+  `1280x800x24`). noVNC needs `HEADLESS=virtual`, which the image already sets.
 - **Shared WebSockets** are served on port `9300`. Get the exact URL from
   `GET /api/v1/browser/{name}/ws` and follow [WS.md](WS.md) for the client
   lifecycle rules (do not close the shared context, leaving a `with` block is a

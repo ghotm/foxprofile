@@ -7,6 +7,7 @@ fingerprint and every later launch reuses it from the profile's data dir.
 """
 
 import json
+import math
 import os
 import pathlib
 from typing import Any
@@ -19,6 +20,56 @@ logger = get_logger("browser.fingerprint")
 
 def fingerprint_path(profile_dir: str) -> str:
     return os.path.join(profile_dir, FINGERPRINT_FILE)
+
+
+# Xvfb 屏的边长上限；超过它说明指纹离谱，宁可回退也不要开一块不可用的屏。
+_MAX_DISPLAY_SIDE = 8192
+
+
+def display_geometry(fp: dict[str, Any] | None) -> str | None:
+    """由指纹的 screen CSS 尺寸与 devicePixelRatio 算出 Xvfb 屏尺寸。
+
+    指纹用 CSS 像素描述屏幕，真实显示器按 ``devicePixelRatio`` 放大：
+    screen 1536x864 @ 1.25 实际是 1920x1080 设备像素。Xvfb 屏按 CSS 尺寸开
+    会比浏览器外框还小，窗口右侧和下方就被裁掉（noVNC 里只看到一部分），
+    所以这里返回 ``"WxHx24"`` 形式的设备像素尺寸，供调用方传给 Xvfb。
+
+    指纹缺失、字段不是有限数字、dpr 非正，或推导结果超过 8192 像素时返回
+    ``None``，由调用方回退到配置值；本函数不抛异常。
+    """
+    if not isinstance(fp, dict):
+        return None
+    screen = fp.get("screen")
+    window = fp.get("window")
+    if not isinstance(screen, dict) or not isinstance(window, dict):
+        return None
+
+    values = (
+        screen.get("width"),
+        screen.get("height"),
+        window.get("devicePixelRatio"),
+    )
+    # bool 是 int 的子类，但 True 不是可信的像素值。
+    if any(isinstance(v, bool) or not isinstance(v, (int, float)) for v in values):
+        return None
+    try:
+        width, height, dpr = (float(v) for v in values)
+    except (OverflowError, ValueError):
+        return None
+    if not all(math.isfinite(v) for v in (width, height, dpr)):
+        return None
+    if width <= 0 or height <= 0 or dpr <= 0:
+        return None
+
+    scaled_width = width * dpr
+    scaled_height = height * dpr
+    if not (math.isfinite(scaled_width) and math.isfinite(scaled_height)):
+        return None
+    device_width = round(scaled_width)
+    device_height = round(scaled_height)
+    if device_width > _MAX_DISPLAY_SIDE or device_height > _MAX_DISPLAY_SIDE:
+        return None
+    return f"{device_width}x{device_height}x24"
 
 
 def load_or_create(profile_dir: str, os_type: str) -> dict[str, Any]:

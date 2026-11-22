@@ -160,7 +160,7 @@ docker compose up -d --build
 - Panel and API: `http://<host>:8000/`; shared WebSocket endpoint: `ws://<host>:9300/p/<profile>?token=<API token>`.
 - `./data` holds `profiles.json`, the per-profile browser data, logs, `schema_version.json`, `runtime.json` and automatic backups. A new image that changes the runtime backs the profiles up and refuses to start instead of touching them.
 - Set `PUID`/`PGID` to your host user (`id -u`, `id -g`) so files in `./data` stay writable. The compose file also sets `shm_size: 1g`, without which Firefox tabs crash on real pages.
-- Tick **noVNC** on a profile and open `http://<host>:8000/p/<name>/vnc?token=<API token>` to watch it; `FOXPROFILE_NOVNC_RESOLUTION` sets the virtual screen size.
+- Tick **noVNC** on a profile and open `http://<host>:8000/p/<name>/vnc?token=<API token>` to watch it; The virtual screen size is derived from the profile's fingerprint (screen CSS size × devicePixelRatio); `FOXPROFILE_NOVNC_RESOLUTION` overrides it only when set explicitly.
 - The WebSocket client contract (lock, 409 `profile_busy`, clean disconnect, CAPTCHA endpoints) is in [docs/WS.md](docs/WS.md).
 
 The Docker image has not been built against a real daemon in this repository yet; the first `docker compose build` is the smoke test. [docs/DEPLOY.md](docs/DEPLOY.md) has the full sequence, the volume layout and the recovery steps.
@@ -246,7 +246,7 @@ Everything is optional. To override defaults, copy `.env.example` to `.env`.
 | `FOXPROFILE_WS_MODE` | `1` in server mode, else empty | Serve profiles through the shared WebSocket launch server |
 | `FOXPROFILE_WS_PORT` | `9300` | Public WebSocket gatekeeper port (`/p/<name>`) |
 | `FOXPROFILE_PUBLIC_WS_HOST` | *(empty)* | Host name used in WebSocket URLs; empty uses the request's `Host` header |
-| `FOXPROFILE_NOVNC_RESOLUTION` | `1280x800x24` | Xvfb screen size for profiles with noVNC enabled |
+| `FOXPROFILE_NOVNC_RESOLUTION` | derived from the fingerprint (`1280x800x24` fallback) | Xvfb screen size for profiles with noVNC enabled; set it only to override the derived size |
 | `FOXPROFILE_TWOCAPTCHA_API_KEY` | *(empty)* | 2Captcha key for reCAPTCHA v2/v3 and CutCaptcha solving |
 
 ### Profile fields

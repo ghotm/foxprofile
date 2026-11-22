@@ -240,6 +240,137 @@ def test_an_already_ended_session_reports_closed_without_waiting(monkeypatch, ca
     assert "BROWSER_STARTED" not in labels
 
 
+def _novnc_handles():
+    return types.SimpleNamespace(web_port=6081, token="tok", pids=[])
+
+
+def _patch_novnc(monkeypatch):
+    monkeypatch.setattr(runner.novnc, "spawn", lambda *_a, **_k: _novnc_handles())
+    monkeypatch.setattr(runner.novnc, "stop", lambda _handles: None)
+
+
+def _end_session_once_listening(monkeypatch):
+    async def fake_serve(context, initial_page=None, captcha=False, click_stealth=False):
+        asyncio.get_running_loop().call_soon(context.handlers["close"])
+        return _FakeControlRunner(), 4321, "tok"
+
+    monkeypatch.setattr(runner.control, "serve", fake_serve)
+
+
+def test_novnc_screen_prefers_an_explicit_environment_value(monkeypatch):
+    fp = {"screen": {"width": 1536, "height": 864}, "window": {"devicePixelRatio": 1.25}}
+
+    monkeypatch.delenv("FOXPROFILE_NOVNC_RESOLUTION", raising=False)
+    assert runner.novnc_screen(fp) == "1920x1080x24"
+    # 推导不出来时回退到配置默认值。
+    assert runner.novnc_screen(None) == runner.NOVNC_RESOLUTION
+
+    # 显式环境变量是用户意图，必须压过指纹推导。
+    monkeypatch.setenv("FOXPROFILE_NOVNC_RESOLUTION", "1600x900x24")
+    assert runner.novnc_screen(fp) == "1600x900x24"
+
+
+def test_ws_display_screen_comes_from_the_fingerprint(monkeypatch, capsys, tmp_path):
+    screens = []
+
+    def fake_display(*_args, **kwargs):
+        screens.append(kwargs)
+        return _FakeDisplay()
+
+    monkeypatch.chdir(tmp_path)
+    browser = _FakeBrowser(pages=[_FakePage()])
+    _end_session_once_listening(monkeypatch)
+    _patch_run_ws(monkeypatch, browser)
+    _patch_novnc(monkeypatch)
+    monkeypatch.setattr(runner, "VirtualDisplay", fake_display)
+    monkeypatch.setattr(
+        runner,
+        "load_profile",
+        lambda name: Profile(name=name, novnc=True),
+    )
+    monkeypatch.setattr(
+        runner,
+        "load_or_create",
+        lambda *_a, **_k: {
+            "screen": {"width": 1536, "height": 864},
+            "window": {"devicePixelRatio": 1.25},
+        },
+    )
+    monkeypatch.delenv("FOXPROFILE_NOVNC_RESOLUTION", raising=False)
+
+    assert asyncio.run(asyncio.wait_for(runner.run_ws("p", "", "windows"), timeout=5)) == 0
+
+    assert screens == [{"screen": "1920x1080x24"}]
+
+
+def test_ws_display_keeps_the_default_when_novnc_is_off(monkeypatch, capsys, tmp_path):
+    screens = []
+
+    def fake_display(*_args, **kwargs):
+        screens.append(kwargs)
+        return _FakeDisplay()
+
+    monkeypatch.chdir(tmp_path)
+    browser = _FakeBrowser(pages=[_FakePage()])
+    _end_session_once_listening(monkeypatch)
+    _patch_run_ws(monkeypatch, browser)
+    monkeypatch.setattr(runner, "VirtualDisplay", fake_display)
+    monkeypatch.setattr(
+        runner,
+        "load_or_create",
+        lambda *_a, **_k: {
+            "screen": {"width": 1536, "height": 864},
+            "window": {"devicePixelRatio": 1.25},
+        },
+    )
+
+    assert asyncio.run(asyncio.wait_for(runner.run_ws("p", "", "windows"), timeout=5)) == 0
+
+    # 不看 noVNC 时维持 Camoufox 的默认虚拟屏。
+    assert screens == [{}]
+
+
+def test_browser_path_sizes_the_novnc_display_from_the_fingerprint(monkeypatch, tmp_path):
+    screens = []
+
+    class _Display(_FakeDisplay):
+        def __init__(self, *_args, **kwargs):
+            super().__init__()
+            screens.append(kwargs)
+
+    def stop(**_kwargs):
+        raise RuntimeError("stop after the launch options")
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(runner, "load_profile", lambda name: Profile(name=name, novnc=True))
+    monkeypatch.setattr(runner, "HEADLESS", "virtual")
+    monkeypatch.setattr(runner.config, "WS_MODE", False)
+    monkeypatch.setattr(runner, "VirtualDisplay", _Display)
+    monkeypatch.setattr(runner, "AsyncCamoufox", stop)
+    monkeypatch.setattr(runner, "exit_ip", lambda _proxy: "203.0.113.7")
+    monkeypatch.setattr(runner, "stable_locale", lambda *_a, **_k: "en-US")
+    monkeypatch.setattr(runner, "pin_geoip_locale", lambda _locale: None)
+    monkeypatch.setattr(runner, "addons_for", lambda _profile: [])
+    monkeypatch.setattr(runner, "parse_proxy", lambda _proxy: None)
+    monkeypatch.setattr(
+        runner,
+        "load_or_create",
+        lambda *_a, **_k: {
+            "screen": {"width": 1536, "height": 864},
+            "window": {"devicePixelRatio": 1.25},
+        },
+    )
+    monkeypatch.setattr(runner.xvfb, "sweep_stale", lambda: None)
+    monkeypatch.setattr(runner.xvfb, "record", lambda *_a, **_k: None)
+    monkeypatch.setattr(runner.xvfb, "clear", lambda: None)
+    _patch_novnc(monkeypatch)
+    monkeypatch.delenv("FOXPROFILE_NOVNC_RESOLUTION", raising=False)
+
+    assert asyncio.run(runner.run_browser("p", "None", "windows")) == 1
+
+    assert screens == [{"screen": "1920x1080x24"}]
+
+
 def test_watch_session_installs_hooks_even_when_the_browser_is_gone():
     event = asyncio.Event()
     browser = _FakeBrowser(connected=False, pages=[_FakePage()])

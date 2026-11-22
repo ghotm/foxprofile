@@ -160,7 +160,7 @@ docker compose up -d --build
 - 面板和 API：`http://<主机>:8000/`；共享 WebSocket 端点：`ws://<主机>:9300/p/<profile>?token=<API token>`。
 - `./data` 保存 `profiles.json`、各 profile 的浏览器数据、日志、`schema_version.json`、`runtime.json` 和自动备份。如果新镜像更改了运行时版本，会先备份 profile 再拒绝启动，而不是直接改动数据。
 - 将 `PUID`/`PGID` 设为主机用户（`id -u`、`id -g`），保证 `./data` 中的文件可写。compose 文件还设置了 `shm_size: 1g`，缺少它时 Firefox 标签页在真实页面上容易崩溃。
-- 在 profile 上勾选 **noVNC** 并打开 `http://<主机>:8000/p/<名称>/vnc?token=<API token>` 即可查看；`FOXPROFILE_NOVNC_RESOLUTION` 设置虚拟屏幕大小。
+- 在 profile 上勾选 **noVNC** 并打开 `http://<主机>:8000/p/<名称>/vnc?token=<API token>` 即可查看；虚拟屏幕尺寸按 profile 指纹推导（screen 的 CSS 尺寸 × devicePixelRatio）；只有显式设置 `FOXPROFILE_NOVNC_RESOLUTION` 时才覆盖推导值。
 - WebSocket 客户端约定（锁、409 `profile_busy`、干净断开、验证码端点）见 [docs/WS.md](docs/WS.md)。
 
 该 Docker 镜像尚未在本仓库中对真实 Docker daemon 构建过；第一次 `docker compose build` 就是冒烟测试。[docs/DEPLOY.md](docs/DEPLOY.md) 包含完整流程、卷布局和恢复步骤。
@@ -246,7 +246,7 @@ Claude Desktop 只能启动本地 MCP server：在同一台机器上使用 `foxp
 | `FOXPROFILE_WS_MODE` | server 模式为 `1`，否则为空 | 通过共享 WebSocket launch server 运行 profile |
 | `FOXPROFILE_WS_PORT` | `9300` | 对外的 WebSocket 门控端口（`/p/<name>`） |
 | `FOXPROFILE_PUBLIC_WS_HOST` | *(空)* | WebSocket URL 中使用的主机名；为空时使用请求的 `Host` 头 |
-| `FOXPROFILE_NOVNC_RESOLUTION` | `1280x800x24` | 启用 noVNC 的 profile 的 Xvfb 屏幕尺寸 |
+| `FOXPROFILE_NOVNC_RESOLUTION` | 按指纹推导（回退 `1280x800x24`） | 启用 noVNC 的 profile 的 Xvfb 屏幕尺寸；仅在需要覆盖推导值时设置 |
 | `FOXPROFILE_TWOCAPTCHA_API_KEY` | *(空)* | 用于处理 reCAPTCHA v2/v3 和 CutCaptcha 的 2Captcha 密钥 |
 
 ### Profile 字段
