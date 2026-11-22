@@ -84,6 +84,14 @@ def test_all_has_no_duplicates() -> None:
     assert len(challenge.__all__) == len(set(challenge.__all__))
 
 
+def test_turnstile_widget_waiter_is_exported_by_waiters() -> None:
+    """独立 widget 等待器先由 ``waiters`` 子包导出，包根接线留给任务 6。"""
+    from src.services.challenge import waiters
+
+    assert callable(waiters.wait_turnstile_widget)
+    assert "wait_turnstile_widget" in waiters.__all__
+
+
 def test_import_does_not_pull_playwright() -> None:
     """挑战层是纯逻辑；导入它不能把 playwright 带进进程。"""
     root = Path(__file__).resolve().parents[2]
