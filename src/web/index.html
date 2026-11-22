@@ -405,6 +405,7 @@ const I18N = {
     launch: "启动", stop: "停止", view: "查看屏幕", novnc_view: "通过 noVNC 查看", cookies: "Cookie 与 fingerprint", edit: "编辑", delete: "删除",
     novnc: "noVNC（实时画面）", novnc_hint: "需要 FOXPROFILE_HEADLESS=virtual（Xvfb）。", novnc_restart: "修改将在 profile 重启后生效。",
     captcha: "处理验证码", captcha_hint: "使用 captcha 插件在页面内完成验证。",
+    click_stealth: "挑战点击读取 closed shadow root", click_stealth_hint: "以 Camoufox 的 forceScopeAccess 启动，让挑战点击能操作 closed shadow root；修改后需重启 profile 生效。",
     stamp_live: "运行中", stamp_starting: "启动中", stamp_stopping: "停止中", stamp_failed: "失败", idle: "已停止",
     direct: "直连", follow_ip: "跟随 IP", no_fp_short: "暂无 fingerprint", no_proxy_short: "无 proxy", selected: "已选 {n} 个", bulk_launch: "启动", bulk_stop: "停止", bulk_delete: "删除", clear_sel: "取消选择",
     select_all: "全选", select_row: "选择 {name}",
@@ -461,6 +462,7 @@ const I18N = {
     launch: "Launch", stop: "Stop", view: "View screen", novnc_view: "View over noVNC", cookies: "Cookies & fingerprint", edit: "Edit", delete: "Delete",
     novnc: "noVNC (live view)", novnc_hint: "Requires FOXPROFILE_HEADLESS=virtual (Xvfb).", novnc_restart: "Changes take effect after the profile restarts.",
     captcha: "Solve CAPTCHA", captcha_hint: "Use the captcha addon to solve challenges in the page.",
+    click_stealth: "Challenge clicks read closed shadow roots", click_stealth_hint: "Starts Camoufox with forceScopeAccess so challenge clicks can reach closed shadow roots. Takes effect after the profile restarts.",
     stamp_live: "Running", stamp_starting: "Starting", stamp_stopping: "Stopping", stamp_failed: "Failed", idle: "Stopped",
     direct: "Direct", follow_ip: "Follows IP", no_fp_short: "no fingerprint yet", no_proxy_short: "no proxy", selected: "{n} selected", bulk_launch: "Launch", bulk_stop: "Stop", bulk_delete: "Delete", clear_sel: "Clear",
     select_all: "Select all", select_row: "Select {name}",
@@ -873,13 +875,15 @@ function openEditor(p) {
     };
     const novnc = flag("f-novnc", !!(p && p.novnc), t("novnc"), p ? t("novnc_restart") : t("novnc_hint"));
     const captcha = flag("f-captcha", !!(p && p.captcha), t("captcha"), t("captcha_hint"));
-    // The server rejects both flags on Chrome profiles (400 engine_not_supported).
+    const clickStealth = flag("f-click-stealth", !!(p && p.click_stealth), t("click_stealth"), t("click_stealth_hint"));
+    // The server rejects these flags on Chrome profiles (400 engine_not_supported).
     // Keep the switches in place so the layout does not jump, but disable them.
     const chromeFlagsNote = h("div", { class: "hint" }, t("chrome_flags_unavailable"));
     const syncEngineFlags = () => {
       const chrome = engine.value === "chrome";
       novnc.input.disabled = chrome;
       captcha.input.disabled = chrome;
+      clickStealth.input.disabled = chrome;
       chromeFlagsNote.style.display = chrome ? "" : "none";
     };
     engine.addEventListener("change", syncEngineFlags);
@@ -915,7 +919,8 @@ function openEditor(p) {
       const chromeProfile = engine.value === "chrome";
       const body = { name: name.value.trim(), os_type: os.value, proxy: proxy.value.trim() || null,
         timezone: tz.value.trim(), locale: loc.value.trim(),
-        novnc: !chromeProfile && novnc.input.checked, captcha: !chromeProfile && captcha.input.checked };
+        novnc: !chromeProfile && novnc.input.checked, captcha: !chromeProfile && captcha.input.checked,
+        click_stealth: !chromeProfile && clickStealth.input.checked };
       if (!p) body.engine = engine.value;
       try {
         if (p) { await api("PATCH", `/profiles/${enc(p.name)}`, body); delete fingerprints[p.name]; toast(t("saved")); }
@@ -930,6 +935,7 @@ function openEditor(p) {
         h("div", { class: "field-row" }, field(t("engine"), engine, p ? t("engine_locked") : null), field(t("os"), os)),
         engineNote,
         h("div", { class: "field-row" }, novnc.node, captcha.node),
+        h("div", { class: "field-row" }, clickStealth.node),
         chromeFlagsNote,
         field(t("proxy_label"), proxy, t("proxy_hint")),
         h("div", { class: "inline-btns" }, check, checkIp),

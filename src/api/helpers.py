@@ -54,6 +54,7 @@ def profile_response(profile: Profile, bl: IBrowserLauncher) -> ProfileResponse:
         engine=profile.engine,
         novnc=profile.novnc,
         captcha=profile.captcha,
+        click_stealth=profile.click_stealth,
         data_dir=os.path.join(os.getcwd(), DATA_DIR, profile.name),
         is_running=bl.is_running(profile.name),
     )
