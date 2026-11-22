@@ -382,6 +382,8 @@ curl "http://127.0.0.1:8000/api/v1/profiles/tiktok-us-02/cookies?format=netscape
 
 45 秒预算从 `goto` 结束后才开始，因此慢页面会叠加总耗时。只有这一个动作放宽到 90 秒页面动作超时（其余动作仍是 60 秒）；若仍超出，会以 504 结束，而不是返回 `challenge`。MCP 的 `browser_navigate(profile, url)` 本批尚未暴露 `handle_challenge`。
 
+完整的类型矩阵、各家通过判据、可选 PoW 原生库与排错顺序，见 [docs/CHALLENGE.md](docs/CHALLENGE.md)。
+
 ```bash
 # 等待挑战通过，而不是拿到墙页
 curl -X POST http://127.0.0.1:8000/api/v1/browser/tiktok-us-02/page/navigate \

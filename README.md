@@ -384,6 +384,8 @@ Both analyse the challenge screenshot offline, so `Pillow` is now a runtime depe
 
 The 45 seconds start after `goto`, so a slow page adds to the total. This action alone gets a 90-second page-action timeout (all other actions keep 60); a request still outliving it ends as a 504 instead of returning a `challenge`. MCP's `browser_navigate(profile, url)` does not expose `handle_challenge` yet.
 
+For the full capability matrix, the per-vendor pass criteria, the optional PoW library and a troubleshooting order, see [docs/CHALLENGE.md](docs/CHALLENGE.md) (Chinese).
+
 ```bash
 # Wait out a challenge instead of getting the wall page
 curl -X POST http://127.0.0.1:8000/api/v1/browser/tiktok-us-02/page/navigate \
