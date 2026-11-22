@@ -359,7 +359,7 @@ curl "http://127.0.0.1:8000/api/v1/profiles/tiktok-us-02/cookies?format=netscape
 }
 ```
 
-不传该参数时，返回体与以前完全一致。即使没有检测到挑战，`challenge` 也存在（`type` 为 `"none"`、`resolution` 为 `"ok"`），调用方只需判断一个键。`solved` 列出途中解掉的页面内 widget；当前求解成功只体现在 `resolution` 上，该字段仍为空，逐项汇报留待后续批次。`reason` 只在结果降级时带有简短说明，例如 `cloudflare-wall`。
+不传该参数时，返回体与以前完全一致。即使没有检测到挑战，`challenge` 也存在（`type` 为 `"none"`、`resolution` 为 `"ok"`），调用方只需判断一个键。GeeTest 标记命中但未解出时，`type` 仍为 `"none"`，`resolution` 为非 `ok`；客户端判断请以 `resolution` 为准。`solved` 列出途中解掉的页面内 widget；当前求解成功只体现在 `resolution` 上，该字段仍为空，逐项汇报留待后续批次。`reason` 只在结果降级时带有简短说明，例如 `cloudflare-wall`。
 
 | `resolution` | 含义 |
 | --- | --- |

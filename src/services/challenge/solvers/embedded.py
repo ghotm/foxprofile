@@ -13,6 +13,7 @@ GeeTest 在任何响应里都会被检测器判成 ``none``（它没有自己的
 from __future__ import annotations
 
 import re
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from src.services.challenge.budget import Budget
@@ -26,9 +27,13 @@ from .geetest import has_geetest_slide, solve_geetest
 _EMBEDDED_MARKER = re.compile(r"geetest|gt_container|initGeetest", re.IGNORECASE)
 
 # (名字, 发现函数, 求解函数)。发现函数返回 ``False`` 时视为未尝试。
-EMBEDDED_SOLVERS: tuple[tuple[str, Any, Any], ...] = (
-    ("geetest", has_geetest_slide, solve_geetest),
-)
+EmbeddedSolver = tuple[
+    str,
+    Callable[[Any, Budget], Awaitable[bool]],
+    Callable[[Any, Budget], Awaitable[Resolution]],
+]
+
+EMBEDDED_SOLVERS: tuple[EmbeddedSolver, ...] = (("geetest", has_geetest_slide, solve_geetest),)
 
 
 def has_embedded_marker(html: str | bytes | None) -> bool:
@@ -38,11 +43,13 @@ def has_embedded_marker(html: str | bytes | None) -> bool:
     return bool(_EMBEDDED_MARKER.search(html or ""))
 
 
-async def solve_embedded(page: Any, budget: Budget, html: str) -> Resolution:
+async def solve_embedded(page: Any, budget: Budget, html: str | bytes | None) -> Resolution:
     """预筛命中后依次发现并驱动页面内 widget，返回统一 resolution。
 
-    没有标记时不碰 ``page``（一次 ``evaluate`` 都不发）；命中但没有 widget 时同样
-    返回 ``ok``，把"未尝试"与"已解出"留给调用方的终态复核去区分。
+    ``html`` 与 :func:`has_embedded_marker` 保持同一契约：接受 ``str``、``bytes``
+    或 ``None``，由标记函数自行解码/归一化。没有标记时不碰 ``page``（一次
+    ``evaluate`` 都不发）；命中但没有 widget 时同样返回 ``ok``，把"未尝试"与
+    "已解出"留给调用方的终态复核去区分。
     """
     if not has_embedded_marker(html):
         return "ok"

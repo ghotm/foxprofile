@@ -66,8 +66,10 @@ class FakePage:
         self.html = html
         self.mouse = FakeMouse()
         self.scripts: list[str] = []
+        self.content_calls = 0
 
     async def content(self) -> str:
+        self.content_calls += 1
         return self.html
 
     async def title(self) -> str:
@@ -123,10 +125,24 @@ class FakePage:
 
 
 class ExplodingContentPage(FakePage):
-    """终态复核不该被调用时用：读内容即失败。"""
+    """终态复核不该被调用时用：读内容即失败。
+
+    ``message`` 允许用例说明自己期望的语义，避免失败信息误导排查方向。
+    """
+
+    def __init__(
+        self,
+        html: str = "",
+        url: str = URL,
+        *,
+        message: str = "post-ok wall check must not run",
+    ) -> None:
+        super().__init__(html, url)
+        self.message = message
 
     async def content(self) -> str:
-        raise AssertionError("post-ok wall check must not run")
+        self.content_calls += 1
+        raise AssertionError(self.message)
 
 
 def run_route(
@@ -513,12 +529,16 @@ def test_shumei_ok_still_behind_a_wall_is_downgraded_to_blocked() -> None:
 
 
 def test_geetest_without_a_marker_never_touches_the_page() -> None:
-    """``none`` 页面上 HTML 没有 GeeTest 标记：一次 evaluate 都不能多付。"""
-    page = FakePage()
+    """``none`` 页面上 HTML 没有 GeeTest 标记：evaluate 与 content 都不能多付。"""
+    page = ExplodingContentPage(
+        "<html><title>docs</title><body>nothing here</body></html>",
+        message="router must not read content when there is no embedded marker",
+    )
     outcome = run_route("<html><title>docs</title><body>nothing here</body></html>", page=page)
 
     assert outcome == ChallengeOutcome("none", "ok")
     assert page.scripts == []
+    assert page.content_calls == 0
 
 
 def test_geetest_marker_routes_into_the_embedded_channel() -> None:
@@ -532,14 +552,29 @@ def test_geetest_marker_routes_into_the_embedded_channel() -> None:
     assert any("geetest-success" in script for script in page.scripts), page.scripts
 
 
-def test_embedded_channel_can_be_switched_off() -> None:
-    """``solve_embedded=False`` 时即使 HTML 命中也不碰页面。"""
-    page = FakePage()
+def test_marker_with_embedded_switched_off_skips_the_channel(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``solve_embedded=False`` 时即使 HTML 命中也不进入嵌入通道。
 
+    按实现，这一分支直接返回 ``none``/``ok``，连终态复核都不跑；因此 ``content``
+    也不该被读取。用探针替换 ``solve_embedded``，确认嵌入通道根本没有被调用。
+    """
+    page = FakePage()
+    called = False
+
+    async def embedded(page, budget, html):
+        nonlocal called
+        called = True
+        return "ok"
+
+    monkeypatch.setattr(challenge_router, "solve_embedded", embedded)
     outcome = run_route(GEETEST_HTML, page=page, solve_embedded=False)
 
     assert outcome == ChallengeOutcome("none", "ok")
+    assert called is False
     assert page.scripts == []
+    assert page.content_calls == 0
 
 
 @pytest.mark.parametrize("resolution", ["captcha-required", "timeout"])

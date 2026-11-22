@@ -361,7 +361,7 @@ curl "http://127.0.0.1:8000/api/v1/profiles/tiktok-us-02/cookies?format=netscape
 }
 ```
 
-Without the parameter the body is exactly what it was before. `challenge` is present even when nothing was detected (`type: "none"`, `resolution: "ok"`), so a caller only tests one key. `solved` lists page widgets solved on the way; it stays empty for now (a successful solve only shows in `resolution`) and is filled in a later batch. `reason` carries a short text only when the result is a downgrade, such as `cloudflare-wall`.
+Without the parameter the body is exactly what it was before. `challenge` is present even when nothing was detected (`type: "none"`, `resolution: "ok"`), so a caller only tests one key. When a GeeTest marker is found but cannot be solved, `type` is still `"none"` while `resolution` is not `ok`; clients should decide on `resolution`. `solved` lists page widgets solved on the way; it stays empty for now (a successful solve only shows in `resolution`) and is filled in a later batch. `reason` carries a short text only when the result is a downgrade, such as `cloudflare-wall`.
 
 | `resolution` | Meaning |
 | --- | --- |

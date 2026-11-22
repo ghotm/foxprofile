@@ -282,9 +282,12 @@ async def _final_outcome(
 
 
 async def _embedded_outcome(
-    page: Any, budget: Budget, *, url: str, status: int | None, html: str
+    page: Any, budget: Budget, *, url: str, status: int | None, html: str | bytes | None
 ) -> ChallengeOutcome:
     """``challenge == "none"`` 时的 embedded 通道（GeeTest 等页面内 widget）。
+
+    ``html`` 与 :func:`~.solvers.embedded.has_embedded_marker` 同契约，接受
+    ``str``、``bytes`` 或 ``None``，不在这里假设调用方一定给 ``str``。
 
     ``ok`` 既可能是"解出来了"也可能是"没尝试"：两种情况都交给终态复核，由页面
     现状决定最终归宿；其它 resolution 是定论，原样返回。
