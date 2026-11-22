@@ -53,6 +53,41 @@ def test_update_profile_sends_explicit_flags(monkeypatch):
     assert body["novnc"] is True and body["captcha"] is True
 
 
+def test_create_profile_sends_click_stealth(monkeypatch):
+    calls = []
+    monkeypatch.setattr(server, "_request", lambda *a, **k: calls.append((a, k)) or {})
+    run(server.create_profile("alice", click_stealth=True))
+    body = calls[0][0][2]
+    assert body["click_stealth"] is True
+
+
+def test_update_profile_sends_click_stealth_only_when_set(monkeypatch):
+    # An omitted click_stealth must stay out of the body (no silent switch-off),
+    # but an explicit False must still be sent.
+    calls = []
+    monkeypatch.setattr(server, "_request", lambda *a, **k: calls.append((a, k)) or {})
+    run(server.update_profile("alice", proxy="socks5://1.2.3.4:1080"))
+    assert "click_stealth" not in calls[0][0][2]
+
+    run(server.update_profile("alice", click_stealth=False))
+    body = calls[1][0][2]
+    assert "click_stealth" in body and body["click_stealth"] is False
+
+
+def test_navigate_always_sends_handle_challenge(monkeypatch):
+    # The REST default is False; pass it through explicitly so a future tri-state
+    # change cannot silently drop it.
+    calls = []
+    monkeypatch.setattr(server, "_request", lambda *a, **k: calls.append((a, k)) or {})
+    run(server.browser_navigate("alice", "https://example.com"))
+    body = calls[0][0][2]
+    assert body["handle_challenge"] is False
+
+    run(server.browser_navigate("alice", "https://example.com", handle_challenge=True))
+    body = calls[1][0][2]
+    assert body["handle_challenge"] is True
+
+
 def test_get_ws_uses_get_endpoint(monkeypatch):
     calls = []
     monkeypatch.setattr(server, "_request", lambda *a, **k: calls.append((a, k)) or {})

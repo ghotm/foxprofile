@@ -153,13 +153,16 @@ async def create_profile(
     engine: Literal["camoufox", "chrome"] = "camoufox",
     novnc: bool = False,
     captcha: bool = False,
+    click_stealth: bool = False,
 ) -> dict:
     """Create a profile. proxy format: [scheme://][user:pass@]host:port or host:port:user:pass
     (http, https, socks4, socks5). timezone (IANA, e.g. Asia/Ho_Chi_Minh) and locale (e.g. vi-VN)
     default to following the proxy's IP. engine: camoufox (Firefox, default) or chrome
     (Chromium, fingerprint-chromium); it cannot be changed later. novnc enables a shared
     WebSocket browser session (/browser/{name}/ws); captcha enables captcha solving, which
-    needs TWOCAPTCHA_API_KEY for the API-based types. Both apply on the next launch."""
+    needs TWOCAPTCHA_API_KEY for the API-based types. Both apply on the next launch.
+    click_stealth starts the browser with forceScopeAccess so challenge clicks can reach
+    closed shadow roots; it applies on the next launch and is ignored for the chrome engine."""
     return await _arequest(
         "POST",
         "/profiles",
@@ -172,6 +175,7 @@ async def create_profile(
             "engine": engine,
             "novnc": novnc,
             "captcha": captcha,
+            "click_stealth": click_stealth,
         },
     )
 
@@ -186,15 +190,18 @@ async def update_profile(
     locale: str | None = None,
     novnc: bool | None = None,
     captcha: bool | None = None,
+    click_stealth: bool | None = None,
 ) -> dict:
     """Rename a profile or change its proxy / OS / timezone / locale / switches.
     Changing the OS generates a new fingerprint. Pass timezone="" or locale="" to follow
-    the IP again. novnc and captcha are left untouched unless passed explicitly; the
-    captcha switch takes effect on the next launch."""
+    the IP again. novnc, captcha and click_stealth are left untouched unless passed
+    explicitly; the captcha and click_stealth switches take effect on the next launch.
+    click_stealth starts the browser with forceScopeAccess so challenge clicks can reach
+    closed shadow roots, and it is ignored for the chrome engine."""
     # Use `is not None` so that proxy="" is included and clears the proxy on the
     # API side (the previous `if v` filter silently dropped an empty string), and so
-    # that novnc/captcha are sent only when the caller sets them explicitly — a
-    # default False would silently switch them off on an unrelated update.
+    # that novnc/captcha/click_stealth are sent only when the caller sets them explicitly —
+    # a default False would silently switch them off on an unrelated update.
     body = {
         k: v
         for k, v in {
@@ -203,6 +210,7 @@ async def update_profile(
             "os_type": os_type,
             "novnc": novnc,
             "captcha": captcha,
+            "click_stealth": click_stealth,
         }.items()
         if v is not None
     }
@@ -312,9 +320,17 @@ async def browser_export_ws_state(profile: str) -> dict:
 
 
 @mcp.tool(annotations=_PAGE_ACT)
-async def browser_navigate(profile: str, url: str) -> dict:
-    """Open a URL (http/https) in the profile's active tab."""
-    return await _arequest("POST", _page(profile, "navigate"), {"url": url})
+async def browser_navigate(profile: str, url: str, handle_challenge: bool = False) -> dict:
+    """Open a URL (http/https) in the profile's active tab.
+    handle_challenge waits for supported bot challenges (Cloudflare, Imperva, Akamai,
+    DDoS-Guard, AWS WAF, DataDome, Anubis) and in-page widgets (Turnstile, ALTCHA,
+    Friendly Captcha, CAP, GeeTest, Shumei); the reply then carries a "challenge" object
+    with type/resolution and this action may take up to 90 seconds."""
+    return await _arequest(
+        "POST",
+        _page(profile, "navigate"),
+        {"url": url, "handle_challenge": handle_challenge},
+    )
 
 
 @mcp.tool(annotations=_PAGE_ACT)
