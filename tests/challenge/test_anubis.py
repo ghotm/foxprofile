@@ -79,9 +79,7 @@ def test_challenge_params_are_absent_without_a_valid_envelope(html):
 
 
 def test_challenge_params_tolerate_malformed_json():
-    html = (
-        '<script id="anubis_challenge" type="application/json">{not json</script>'
-    )
+    html = '<script id="anubis_challenge" type="application/json">{not json</script>'
     assert anubis_challenge_params(html) is None
 
 

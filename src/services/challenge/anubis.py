@@ -19,9 +19,7 @@ from src.services.challenge.html_dom import Doc, parse_html
 
 # 静态识别前的快速排除；大小写敏感，与 anubis.ts:53 一致。
 _ANUBIS_HINT = re.compile(r"anubis_(?:challenge|version)|/\.within\.website/x/cmd/anubis/")
-_ANUBIS_BOOTSTRAP = re.compile(
-    r"/\.within\.website/x/cmd/anubis/static/js/main\.mjs(?:[?#]|$)"
-)
+_ANUBIS_BOOTSTRAP = re.compile(r"/\.within\.website/x/cmd/anubis/static/js/main\.mjs(?:[?#]|$)")
 _ANUBIS_REJECT_IMAGE = re.compile(
     r"/\.within\.website/x/cmd/anubis/static/img/reject\.webp(?:[?#]|$)"
 )
@@ -99,8 +97,10 @@ def _has_challenge_payload(data: Any) -> bool:
     challenge = data.get("challenge")
     if not isinstance(rules, dict) or not isinstance(challenge, dict):
         return False
-    return bool(rules.get("algorithm")) and bool(challenge.get("id")) and bool(
-        challenge.get("randomData")
+    return (
+        bool(rules.get("algorithm"))
+        and bool(challenge.get("id"))
+        and bool(challenge.get("randomData"))
     )
 
 

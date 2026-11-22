@@ -35,9 +35,7 @@ _INERT_TAGS = frozenset({"template", "noscript", "textarea", "style"})
 _IMPERVA_INERT_TAGS = frozenset({"template", "noscript"})
 
 _SCRIPT_TYPE = re.compile(r"(?:module|(?:text|application)/(?:java|ecma)script)")
-_EMBEDDED_SCRIPT_TYPE = re.compile(
-    r"(?:module|(?:text|application)/(?:java|ecma)script)"
-)
+_EMBEDDED_SCRIPT_TYPE = re.compile(r"(?:module|(?:text|application)/(?:java|ecma)script)")
 
 
 # --------------------------------------------------------------------------- #
@@ -191,9 +189,7 @@ def is_cloudflare_page(html: str, headers: Mapping[str, str] | None = None) -> b
         return False
     if has_altcha(html) or has_friendly_captcha(html):
         return False
-    if not _CLOUDFLARE_CHALLENGE_MARKERS.search(
-        html
-    ) and not _CLOUDFLARE_PAGE_MARKERS.search(html):
+    if not _CLOUDFLARE_CHALLENGE_MARKERS.search(html) and not _CLOUDFLARE_PAGE_MARKERS.search(html):
         return False
     doc = parse_html(html)
     for element in doc.select("title"):
@@ -296,8 +292,7 @@ def has_aws_waf_captcha(
         return True
     html = _as_html(html)
     return (
-        _GOKU_PROPS.search(html) is not None
-        and _AWS_WAF_SCRIPT["captcha"].search(html) is not None
+        _GOKU_PROPS.search(html) is not None and _AWS_WAF_SCRIPT["captcha"].search(html) is not None
     )
 
 
@@ -333,11 +328,14 @@ def get_datadome_action(
     if _DATADOME_HOST.search(html):
         match = _DD_OBJECT.search(html)
         window = html[match.start() : match.start() + _DD_WINDOW] if match else None
+        # 同一窗口只扫描一次，避免每个字段都重复 search 一遍。
+        block_match = _DD_T.search(window) if window else None
+        rt_match = _DD_RT.search(window) if window else None
         # t=bv 是硬拦截（Access denied）：没有任何 widget 能清掉它。
-        hard_block = (_DD_T.search(window).group(1) if window and _DD_T.search(window) else None)
+        hard_block = block_match.group(1) if block_match else None
         if (hard_block or "").lower() == "bv" or _DD_HARD_BLOCK_QUERY.search(html):
             return "blocked"
-        rt = _DD_RT.search(window).group(1) if window and _DD_RT.search(window) else None
+        rt = rt_match.group(1) if rt_match else None
         if (rt or "").lower() == "i":
             return "interstitial"
         if (rt or "").lower() == "c":
@@ -380,9 +378,7 @@ _DDOS_GUARD_IDS = re.compile(
 _DDOS_GUARD_CHECK = re.compile(r"check\.ddos-guard\.net/check\.js", re.I)
 
 
-def has_ddos_guard_challenge(
-    html: str, headers: Mapping[str, str] | None = None
-) -> bool:
+def has_ddos_guard_challenge(html: str, headers: Mapping[str, str] | None = None) -> bool:
     """DDoS-Guard 的 JS interstitial 标记。
 
     厂商的 ``Server`` 头与裸域名提及在普通页面上也常见，故意不算。
@@ -405,9 +401,7 @@ _DUCK_ANOMALY_MODAL = re.compile(
 )
 
 
-def has_duckduckgo_challenge(
-    html: str, headers: Mapping[str, str] | None = None
-) -> bool:
+def has_duckduckgo_challenge(html: str, headers: Mapping[str, str] | None = None) -> bool:
     """DuckDuckGo anomaly 图片验证墙。
 
     只认厂商端点，或同时具备三个结构标记（anomaly.js + challenge-form +
@@ -441,9 +435,7 @@ def has_altcha(html: str) -> bool:
     """ALTCHA Web Component、它生成的表单字段，或它的 widget 脚本。"""
     html = _as_html(html)
     return bool(
-        _ALTCHA_COMPONENT.search(html)
-        or _ALTCHA_FIELD.search(html)
-        or _ALTCHA_SCRIPT.search(html)
+        _ALTCHA_COMPONENT.search(html) or _ALTCHA_FIELD.search(html) or _ALTCHA_SCRIPT.search(html)
     )
 
 
@@ -509,9 +501,7 @@ def has_recaptcha(html: str) -> bool:
     return False
 
 
-_SHUMEI_HINT = re.compile(
-    r"shumei_captcha_wrapper|smCaptcha|sm-captcha|smcp|initSMCaptcha", re.I
-)
+_SHUMEI_HINT = re.compile(r"shumei_captcha_wrapper|smCaptcha|sm-captcha|smcp|initSMCaptcha", re.I)
 _SHUMEI_SRC = re.compile(r"/smcp(?:\.min)?\.js(?:[?#]|$)", re.I)
 _SHUMEI_INIT = re.compile(r"\binitSMCaptcha\s*\(")
 
@@ -557,9 +547,7 @@ _IMPERVA_INCIDENT_ID = re.compile(r"incapsula incident id\s*:\s*\d", re.I)
 _INCAPSULA_RESOURCE_PATH = re.compile(r"(?:^|/)_incapsula_resource(?:/|$)", re.I)
 _REESE84_ASSIGN = re.compile(r"\b(?:window\.)?reese84\s*=", re.I)
 _DOCUMENT_COOKIE = re.compile(r"\bdocument\.cookie\s*=", re.I)
-_IMPERVA_COOKIE_NAMES = re.compile(
-    r"reese84|___utmvc|visid_incap_|incap_ses_|nlbi_", re.I
-)
+_IMPERVA_COOKIE_NAMES = re.compile(r"reese84|___utmvc|visid_incap_|incap_ses_|nlbi_", re.I)
 
 
 def has_imperva_challenge(
@@ -638,9 +626,7 @@ _AKAMAI_VERIFY_PATH = re.compile(r"/_sec/(cp_challenge|verify)/", re.I)
 _AKAMAI_BOOTSTRAP = re.compile(r"progress-button|behavioral|sec-cpt", re.I)
 
 
-def has_akamai_challenge(
-    html: str, headers: Mapping[str, str] | None = None
-) -> bool:
+def has_akamai_challenge(html: str, headers: Mapping[str, str] | None = None) -> bool:
     """Akamai Bot Manager 的 Behavioral Detection interstitial。
 
     DOM 标记只属于挑战页，无需体积门槛；sensor bootstrap 兜底则限制在
@@ -759,9 +745,7 @@ def detect_challenge_type(
     ``cf-mitigated`` 必须压过 DataDome/Turnstile 等 DOM 标记。
     """
     html = _as_html(html)
-    if has_aws_waf_challenge(html, headers, status) or has_aws_waf_captcha(
-        html, headers, status
-    ):
+    if has_aws_waf_challenge(html, headers, status) or has_aws_waf_captcha(html, headers, status):
         return "aws-waf"
     if has_cloudflare_challenge_header(headers):
         return "cloudflare-interstitial"

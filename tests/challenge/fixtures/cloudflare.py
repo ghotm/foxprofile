@@ -6,7 +6,7 @@
 """
 
 # 来源：cloudflareDetection.test.ts:6（DOM 干净的大页面，靠响应头判定）。
-CF_HEADER_PAGE = '<html><title>Welcome</title><body>' + "content " * 1000 + "</body></html>"
+CF_HEADER_PAGE = "<html><title>Welcome</title><body>" + "content " * 1000 + "</body></html>"
 
 # 来源：cloudflareDetection.test.ts:11（大页面上的主动 orchestration 标记）。
 CF_PADDING = "content " * 1000
@@ -51,9 +51,7 @@ CF_CHALLENGE_TITLES = (
 )
 
 # 来源：cloudflareDetection.test.ts:52（标题命中的完整页面）。
-CF_TITLE_INTERSTITIAL = (
-    "<html><title>Just a moment...</title><body>Checking...</body></html>"
-)
+CF_TITLE_INTERSTITIAL = "<html><title>Just a moment...</title><body>Checking...</body></html>"
 
 # 来源：cloudflareDetection.test.ts:56-62（活动的 Turnstile 标记）。
 CF_TURNSTILE_MARKUP = (

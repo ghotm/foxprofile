@@ -79,7 +79,9 @@ CF_ERROR_DETAILS = '<div ID="cf-error-details">Access denied</div>'
 
 # GeeTest 只在页面内 widget 通道处理，源项目没有对应的 ChallengeType。
 GEETEST_SDK_PAGE = '<script src="https://static.geetest.com/v4/gt4.js"></script>'
-GEETEST_WIDGET_PAGE = '<div class="geetest_holder geetest_slider"><div class="geetest_bg"></div></div>'
+GEETEST_WIDGET_PAGE = (
+    '<div class="geetest_holder geetest_slider"><div class="geetest_bg"></div></div>'
+)
 
 PLAIN_PAGE = "<html><head><title>Report</title></head><body><p>Quarterly results</p></body></html>"
 
@@ -122,7 +124,12 @@ DETECT_CASES: list[tuple[str, dict[str, str], int | None, str]] = [
     ("<p>Protected by captcha-delivery.com</p>", {}, 200, "none"),
     # —— DDoS-Guard ——
     (DDOS_GUARD_INTERSTITIAL, {}, 200, "ddos-guard"),
-    ("<html><title>Books</title><body>Search results</body></html>", {"Server": "ddos-guard"}, 200, "none"),
+    (
+        "<html><title>Books</title><body>Search results</body></html>",
+        {"Server": "ddos-guard"},
+        200,
+        "none",
+    ),
     # —— DuckDuckGo ——
     (DUCKDUCKGO_ANOMALY_CHALLENGE, {}, 202, "duckduckgo"),
     (DUCKDUCKGO_SEARCH_PAGE, {}, 200, "none"),
@@ -166,7 +173,12 @@ DETECT_CASES: list[tuple[str, dict[str, str], int | None, str]] = [
     ('<cap-widget data-cap-api-endpoint="/api/"></cap-widget>', {}, 200, "cap"),
     ("<cap-widget-demo></cap-widget-demo>", {}, 200, "none"),
     ('<div class="smCaptcha"></div>', {}, 200, "shumei"),
-    ('<script src="https://castatic.fengkongcloud.cn/pr/v1.0.4/smcp.min.js"></script>', {}, 200, "shumei"),
+    (
+        '<script src="https://castatic.fengkongcloud.cn/pr/v1.0.4/smcp.min.js"></script>',
+        {},
+        200,
+        "shumei",
+    ),
     ('<div class="captcha"></div>', {}, 200, "none"),
     # —— GeeTest：没有对应枚举值，交给 embedded 通道 ——
     (GEETEST_SDK_PAGE, {}, 200, "none"),
@@ -216,9 +228,9 @@ def test_header_signals_outrank_dom_markers():
     assert detect_challenge_type(DDOS_GUARD_INTERSTITIAL, {"CF-Mitigated": "Challenge"}, 200) == (
         "cloudflare-interstitial"
     )
-    assert detect_challenge_type(DUCKDUCKGO_ANOMALY_CHALLENGE, {"CF-Mitigated": "Challenge"}, 202) == (
-        "cloudflare-interstitial"
-    )
+    assert detect_challenge_type(
+        DUCKDUCKGO_ANOMALY_CHALLENGE, {"CF-Mitigated": "Challenge"}, 202
+    ) == ("cloudflare-interstitial")
     assert detect_challenge_type(CF_TURNSTILE_MARKUP[0], {"x-dd-b": "1"}, 403) == "datadome"
 
 
