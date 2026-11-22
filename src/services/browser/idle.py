@@ -1,14 +1,14 @@
-"""Release browsers nobody is using.
+"""释放无人使用的浏览器。
 
-A running profile costs memory and a display, so the API can stop it after a
-configurable period without activity. "Activity" means a connection someone can
-use: an external WebSocket client through the gatekeeper or a noVNC viewer.
-While one is attached the profile is never idle; the clock starts when the last
-one disconnects. Page actions and a successful launch also count, so a REST or
-MCP caller is not cut off between two calls.
+一个运行中的 profile 会占用内存和显示资源，因此 API 可以在配置的静默期
+（没有 activity）之后把它停掉。“Activity”指有人能实际使用的连接：通过
+gatekeeper 接入的外部 WebSocket 客户端，或 noVNC 观看者。只要还有一个连接
+附着，profile 就永远不会被视为 idle；计时从最后一个连接断开时开始。页面
+操作和一次成功的启动也算 activity，这样 REST 或 MCP 调用者不会在两次调用
+之间被切断。
 
-Stopping goes through ``BrowserLauncher.stop_profile``, the same graceful path
-as the panel's Stop button, so cookies and open tabs are written to disk.
+停止走的是 ``BrowserLauncher.stop_profile``，与面板上的 Stop 按钮同一条
+优雅退出路径，因此 cookie 和打开的标签页会被写入磁盘。
 """
 
 from __future__ import annotations
@@ -30,7 +30,7 @@ logger = get_logger("browser.idle")
 
 
 class ActivityTracker:
-    """Thread-safe last-activity clock and noVNC viewer count per profile."""
+    """线程安全的每个 profile 最后 activity 时间与 noVNC 观看者计数。"""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
@@ -68,7 +68,7 @@ class ActivityTracker:
 
 
 class IdleReaper:
-    """Periodically stop profiles that have had no client for too long."""
+    """周期性停止长时间没有客户端的 profile。"""
 
     def __init__(
         self,
@@ -86,7 +86,7 @@ class IdleReaper:
         self._task: asyncio.Task[None] | None = None
 
     async def sweep_once(self, now: float | None = None) -> list[str]:
-        """Release every idle profile; return the names stopped this round."""
+        """释放所有 idle 的 profile；返回本轮停止的名称。"""
         limit = self._minutes()
         if limit <= 0:
             return []
@@ -103,15 +103,15 @@ class IdleReaper:
         released: list[str] = []
         for name in names:
             try:
-                # An attached client keeps the profile alive: reset the clock
-                # instead of letting a long session look idle.
+                # 有客户端附着时 profile 必须保持存活：重置计时，
+                # 避免长会话被误判为 idle。
                 if self._gatekeeper.external_count(name) > 0 or self._tracker.viewers(name) > 0:
                     self._tracker.touch(name)
                     continue
                 last = self._tracker.last(name)
                 if last is None:
-                    # Started before the reaper existed (or just started):
-                    # begin counting now rather than stopping it immediately.
+                    # 在 reaper 出现之前就已启动（或刚刚启动）：
+                    # 从现在开始计时，而不是立刻停掉它。
                     self._tracker.touch(name)
                     continue
                 if now - last < timeout:
@@ -155,8 +155,8 @@ class IdleReaper:
                 except asyncio.CancelledError:
                     raise
                 except Exception:
-                    # One broken round must not kill the loop for the rest of
-                    # the process's life; the next sweep tries again.
+                    # 单轮出错不能杀死循环、影响进程余下的生命周期；
+                    # 下一轮巡检会重试。
                     logger.exception("Idle reaper sweep failed")
         except asyncio.CancelledError:
             logger.debug("Idle reaper cancelled")
