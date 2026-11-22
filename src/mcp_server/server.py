@@ -398,7 +398,10 @@ async def browser_click_at(profile: str, x: float, y: float) -> dict:
 async def browser_detect_captcha(profile: str) -> dict:
     """Detect a captcha on the active tab and return its type (turnstile, interstitial,
     recaptcha_v2, recaptcha_v3, cutcaptcha) or null when there is none. Call this before
-    browser_solve_captcha and pass the result as its `kind`."""
+    browser_solve_captcha and pass the result as its `kind`.
+    Requires the profile's captcha switch (create_profile/update_profile captcha=true),
+    which applies on the next launch; otherwise the call fails with a 400. This is the
+    playwright-captcha addon path — challenge handling on navigate needs no switch."""
     return await _arequest("POST", _page(profile, "detect-captcha"))
 
 
