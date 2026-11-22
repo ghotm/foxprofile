@@ -5,8 +5,6 @@ import pytest
 from src.models.profile import Profile
 from src.services.browser import launcher as launcher_mod
 from src.services.browser.launcher import BrowserLauncher, ProfileBusyError
-from src.ui.actions.browser import launch_or_stop
-from src.ui.state import AppState
 
 
 class FakeProc:
@@ -79,25 +77,6 @@ def test_failed_spawn_releases_the_profile(bl, monkeypatch):
     assert stopped == [1]
     with bl.exclusive("p"):
         pass
-
-
-class _Profiles:
-    def __init__(self, *names):
-        self.profiles = {n: Profile(name=n) for n in names}
-
-
-def test_ui_click_does_not_stay_loading_when_launched_elsewhere(bl, monkeypatch):
-    state = AppState()
-    # The API launched the profile between the UI's is_running check and its
-    # start_thread call.
-    monkeypatch.setattr(bl, "is_running", lambda name: False)
-    bl.start_thread(Profile(name="p"), lambda m: None)
-
-    launch_or_stop("p", _Profiles("p"), bl, state, lambda m: None)
-
-    assert not state.is_loading("p")
-    assert "p" not in state.failed
-    assert bl.spawned == ["p"]
 
 
 def test_a_raising_callback_does_not_leave_the_profile_busy(bl):

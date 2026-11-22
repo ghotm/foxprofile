@@ -23,7 +23,7 @@
   </p>
 </div>
 
-![FoxProfile](docs/images/en/main.png)
+![FoxProfile](docs/images/en/panel.png)
 
 FoxProfile manages anti-detect browser profiles: each profile is a separate identity with its own device fingerprint, cookies, proxy, timezone and locale. The default browser is [Camoufox](https://github.com/daijro/camoufox), a Firefox build that spoofs fingerprints at the engine level; a Chrome engine based on [fingerprint-chromium](https://github.com/adryfish/fingerprint-chromium) is also available. It is a self-hosted alternative, on your machine or a VPS, to paid anti-detect browsers such as GoLogin, GPM or MoreLogin.
 
@@ -97,13 +97,13 @@ python -m camoufox fetch
 
 `camoufox fetch` downloads the Camoufox browser (a few hundred MB) from the Camoufox GitHub releases. The first profile launch also downloads a GeoIP database (~50 MB).
 
-Run the app:
+Run the web panel and API:
 
 ```bash
-python -m src.main
+python -m src.server                     # http://127.0.0.1:8000
 ```
 
-On Windows you can also double-click `run_foxprofile.bat`. The app opens the manager window and serves the API on `http://127.0.0.1:8000`; API docs are at `http://127.0.0.1:8000/docs`. Set `FOXPROFILE_LANG=vi` for the Vietnamese UI.
+On Windows you can also double-click `run_foxprofile.bat`. Open `http://127.0.0.1:8000/` for the web panel and `http://127.0.0.1:8000/docs` for the API docs. Browsers run hidden by default.
 
 ## Timezone, locale and Check IP
 
@@ -119,14 +119,14 @@ The profile dialog has **Timezone** (IANA name, e.g. `Asia/Ho_Chi_Minh`) and **L
 
 ## Server mode and web panel
 
-No desktop window: API + web panel only, browsers run hidden. Suited to a VPS.
+The server ships the API and the web panel; browsers run hidden. Suited to a VPS.
 
 ```bash
 python -m src.server                     # http://127.0.0.1:8000
 python -m src.server --host 0.0.0.0      # exposed: FOXPROFILE_API_TOKEN is required
 ```
 
-Open `http://<host>:8000/` for the **web panel**: the same profile table, filters and bulk actions as the desktop app; create, edit, launch and stop profiles, move cookies, and **view a profile's screen remotely**. Click on the screenshot and type to log in or solve a captcha even when the browser runs hidden on a server.
+Open `http://<host>:8000/` for the **web panel**: the profile table, filters and bulk actions; create, edit, launch and stop profiles, move cookies, and **view a profile's screen remotely**. Click on the screenshot and type to log in or solve a captcha even when the browser runs hidden on a server.
 
 | Web panel | Remote screen view |
 | --- | --- |
@@ -168,7 +168,7 @@ The Docker image has not been built against a real daemon in this repository yet
 
 FoxProfile ships an MCP server so Claude Code, Claude Desktop, Cursor, VS Code and others can manage profiles and act on pages: navigate, read, click, type, screenshot.
 
-**Quickest:** click **Connect AI (MCP)** in the left sidebar of the desktop app or the web panel. It generates ready-to-paste configs for each AI app with your address and token.
+**Quickest:** click **Connect AI (MCP)** in the left sidebar of the web panel. It generates ready-to-paste configs for each AI app with your address and token.
 
 ![Connect AI (MCP)](docs/images/en/mcp-guide.png)
 
@@ -335,7 +335,7 @@ ruff format --check src tests chrome_engine
 pytest                  # real-browser tests skip unless the browsers are fetched
 ```
 
-Project layout, code conventions and the PR process are in [CONTRIBUTING.md](CONTRIBUTING.md) (Vietnamese; issues and PRs in English are welcome). UI changes follow [DESIGN.md](DESIGN.md) and touch both the desktop app and the web panel. Release notes: [CHANGELOG.md](CHANGELOG.md).
+Project layout, code conventions and the PR process are in [CONTRIBUTING.md](CONTRIBUTING.md) (Vietnamese; issues and PRs in English are welcome). UI changes follow [DESIGN.md](DESIGN.md) and touch the web panel. Release notes: [CHANGELOG.md](CHANGELOG.md).
 
 ## Contributing
 

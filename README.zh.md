@@ -23,7 +23,7 @@
   </p>
 </div>
 
-![FoxProfile](docs/images/en/main.png)
+![FoxProfile](docs/images/en/panel.png)
 
 FoxProfile 用于管理反检测浏览器 profile：每个 profile 都是一个独立身份，拥有自己的设备 fingerprint、cookie、proxy、timezone 和 locale。默认浏览器是 [Camoufox](https://github.com/daijro/camoufox)，一个在 engine 层伪造 fingerprint 的 Firefox 版本；此外还提供基于 [fingerprint-chromium](https://github.com/adryfish/fingerprint-chromium) 的 Chrome engine。它可以在你自己的机器或 VPS 上自部署，替代 GoLogin、GPM、MoreLogin 等付费反检测浏览器。
 
@@ -97,13 +97,13 @@ python -m camoufox fetch
 
 `camoufox fetch` 从 Camoufox 的 GitHub releases 下载 Camoufox 浏览器（几百 MB）。首次启动 profile 时还会下载 GeoIP 数据库（约 50 MB）。
 
-运行应用：
+运行 web panel 与 API：
 
 ```bash
-python -m src.main
+python -m src.server                     # http://127.0.0.1:8000
 ```
 
-在 Windows 上也可以双击 `run_foxprofile.bat`。应用会打开管理窗口，同时在 `http://127.0.0.1:8000` 提供 API；API 文档位于 `http://127.0.0.1:8000/docs`。桌面端可设置 `FOXPROFILE_LANG=vi` 使用越南语界面。
+在 Windows 上也可以双击 `run_foxprofile.bat`。打开 `http://127.0.0.1:8000/` 进入 web panel，API 文档位于 `http://127.0.0.1:8000/docs`。浏览器默认在后台隐藏运行。
 
 ## Timezone、locale 与检测 IP
 
@@ -119,14 +119,14 @@ profile 对话框中有 **Timezone**（IANA 名称，例如 `Asia/Shanghai`）�
 
 ## Server 模式与 web panel
 
-没有桌面窗口：只有 API 和 web panel，浏览器在后台运行。适合 VPS。
+服务器同时提供 API 和 web panel；浏览器在后台隐藏运行。适合 VPS。
 
 ```bash
 python -m src.server                     # http://127.0.0.1:8000
 python -m src.server --host 0.0.0.0      # 对外开放：必须设置 FOXPROFILE_API_TOKEN
 ```
 
-打开 `http://<主机>:8000/` 进入 **web panel**：与桌面应用相同的 profile 表格、筛选和批量操作；创建、编辑、启动和停止 profile，导入/导出 cookie，并可以**远程查看 profile 的屏幕**。点击截图并输入文字即可登录或处理验证码，即使浏览器在服务器上以后台方式运行。
+打开 `http://<主机>:8000/` 进入 **web panel**：profile 表格、筛选和批量操作；创建、编辑、启动和停止 profile，导入/导出 cookie，并可以**远程查看 profile 的屏幕**。点击截图并输入文字即可登录或处理验证码，即使浏览器在服务器上以后台方式运行。
 
 | Web panel | 远程屏幕查看 |
 | --- | --- |
@@ -168,7 +168,7 @@ docker compose up -d --build
 
 FoxProfile 内置 MCP server，让 Claude Code、Claude Desktop、Cursor、VS Code 等管理 profile 并操作页面：导航、读取、点击、输入、截图。
 
-**最快方式：** 在桌面应用或 web panel 左侧栏点击 **连接 AI（MCP）**。它会为每个 AI 应用生成可直接粘贴的配置，自动填入你的地址和 token。
+**最快方式：** 在 web panel 左侧栏点击 **连接 AI（MCP）**。它会为每个 AI 应用生成可直接粘贴的配置，自动填入你的地址和 token。
 
 ![连接 AI（MCP）](docs/images/en/mcp-guide.png)
 
@@ -229,7 +229,7 @@ Claude Desktop 只能启动本地 MCP server：在同一台机器上使用 `foxp
 
 | 变量 | 默认值 | 说明 |
 | --- | --- | --- |
-| `FOXPROFILE_LANG` | `en` | 界面语言（桌面端）：`en` 或 `vi` |
+| `FOXPROFILE_LANG` | `en` | 界面语言：`en` 或 `vi` |
 | `FOXPROFILE_PROFILES_FILE` | `profiles.json` | profile 列表文件 |
 | `FOXPROFILE_DATA_DIR` | `camoufox_data` | 数据目录，每个 profile 一个子目录 |
 | `FOXPROFILE_LOG_DIR` | `logs` | 日志目录 |
@@ -333,7 +333,7 @@ ruff format --check src tests chrome_engine
 pytest                  # 需要真实浏览器的测试在未下载浏览器时自动跳过
 ```
 
-项目结构、代码约定和 PR 流程见 [CONTRIBUTING.md](CONTRIBUTING.md)。UI 改动需遵循 [DESIGN.md](DESIGN.md)，并同时更新桌面应用和 web panel。发布说明见 [CHANGELOG.md](CHANGELOG.md)。
+项目结构、代码约定和 PR 流程见 [CONTRIBUTING.md](CONTRIBUTING.md)。UI 改动需遵循 [DESIGN.md](DESIGN.md)，并更新 web panel。发布说明见 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 参与贡献
 

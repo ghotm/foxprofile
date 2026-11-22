@@ -12,8 +12,7 @@ running app's `/docs`; the deployment steps are in [DEPLOY.md](DEPLOY.md).
 ## Requirements
 
 - Server mode (`python -m src.server`), where `FOXPROFILE_WS_MODE` is set to `1`
-  automatically. In the desktop app (`python -m src.main`) there is no shared
-  endpoint, so `GET /api/v1/browser/{name}/ws` returns 404.
+  automatically. Without that mode `GET /api/v1/browser/{name}/ws` returns 404.
 - A running profile. Launch it with `POST /api/v1/browser/{name}/launch` and
   wait until the response says it started.
 - An API token (`FOXPROFILE_API_TOKEN`) when the API is reachable from another
@@ -82,7 +81,7 @@ The checks run in this order; the 400 is about the engine, not the browser state
 3. **Endpoint-specific checks:**
    - `GET /browser/{name}/ws`: not running → **404**
      `Browser is not running`; running but not registered with the gatekeeper
-     (desktop mode, or the browser is still starting) → **404**
+     (the browser is still starting) → **404**
      `WebSocket access is not available for this profile`.
    - `POST` / `DELETE /browser/{name}/ws-lock`: no running check; the merged
      lock state is returned.
@@ -165,8 +164,8 @@ lives in the shared context, so cookies and logins stay with the profile.
 ### Closing the last page ends the session
 
 A profile keeps one persistent context. Closing its **last** open page ends the
-session: FoxProfile stops the profile (this is the same rule as the desktop
-app). Cookies have already been written to disk at that point, so the next
+session: FoxProfile stops the profile (this is the same rule as the web
+panel). Cookies have already been written to disk at that point, so the next
 launch still has them. Do not close the last page if you only want to
 disconnect: just leave the `with` block.
 

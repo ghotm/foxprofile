@@ -1,4 +1,3 @@
-flet>=1.1.2
 camoufox[geoip] @ git+https://github.com/daijro/camoufox.git@4c909d6975a4030b82dea61767fa508f69e09ff8#subdirectory=python
 # Pinned: camoufox needs playwright<1.63, playwright-captcha needs >=1.52.
 playwright==1.62.0

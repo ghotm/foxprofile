@@ -2,7 +2,7 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-FoxProfile is a Python 3.10+ manager for [Camoufox](https://github.com/daijro/camoufox) anti-detect browser profiles: a Flet desktop UI, a FastAPI REST API + single-file web panel, and an MCP server for AI agents.
+FoxProfile is a Python 3.10+ manager for [Camoufox](https://github.com/daijro/camoufox) anti-detect browser profiles: a FastAPI REST API + single-file web panel, and an MCP server for AI agents.
 
 ## Open source first
 
@@ -21,8 +21,7 @@ This is a public MIT-licensed repository (`github.com/chienbm98/foxprofile`). Ev
 pip install -r requirements-dev.txt     # dev deps (runtime deps live in requirements.txt)
 python -m camoufox fetch                # download the browser; needed only to actually launch profiles
 
-python -m src.main                      # desktop app + API on 127.0.0.1:8000
-python -m src.server [--port N] [--headed]   # API + web panel at /, no desktop window, browsers hidden
+python -m src.server [--port N] [--headed]   # API + web panel at /, browsers hidden by default
 python foxprofile_mcp.py                # MCP over stdio (client of a running API; FOXPROFILE_URL / FOXPROFILE_API_TOKEN)
 
 ruff check src tests chrome_engine
@@ -37,7 +36,7 @@ Run everything from the repo root: `profiles.json`, `camoufox_data/`, `logs/` an
 
 ## Architecture
 
-**One `Container`, two front ends.** `src/core/container.py` lazily builds the services (`ProfileManager`, `BrowserLauncher`, `ProxyService`, `EventBus`). In desktop mode (`src/main.py`) the FastAPI app runs in a background thread of the same process as the Flet UI and shares that container. The UI calls services directly; API routes that mutate state call `event_bus.emit()` so the desktop UI refreshes. Server mode (`src/server.py`) builds the same container with no UI.
+**One `Container`, one front end.** `src/core/container.py` lazily builds the services (`ProfileManager`, `BrowserLauncher`, `ProxyService`, `EventBus`). `src/server.py` builds the container and serves the FastAPI app together with the web panel at `/`. The panel is a REST client: it calls `/api/v1` for every action, and API routes that mutate state call `event_bus.emit()` so open panel sessions refresh.
 
 **Each browser is a subprocess.** `BrowserLauncher` (`services/browser/launcher.py`) spawns `services/browser/runner.py` per profile and reads a line protocol from its stdout: `CONTROL:<port>:<token>`, then `BROWSER_STARTED`, `BROWSER_CLOSED`, `LAUNCH_FAILED: ...`. `CONTROL` must be printed before `BROWSER_STARTED`. The runner hosts an aiohttp control server (`control.py`) on loopback with a per-launch token; the API's page-control routes (`api/routes/page.py`) forward through `BrowserLauncher.control()` to it. `control.py` also enforces the URL scheme allow-list (`http`, `https`, `about` only).
 
@@ -53,12 +52,12 @@ Run everything from the repo root: `profiles.json`, `camoufox_data/`, `logs/` an
 
 **Config** is read from `FOXPROFILE_*` env vars (and `.env`) at import time in `src/core/config.py`. Anything that must change it, like server mode defaulting `FOXPROFILE_HEADLESS=true`, has to set the env var before `src.core.config` is imported; runner subprocesses inherit it through the environment.
 
-**UI.** The web panel is one static file, `src/web/index.html` (no build step, no external requests), served at `/`; its design tokens are the CSS custom properties in `:root` and its strings live in its own `I18N` object (vi + en), not in `strings.py`. Fonts (Be Vietnam Pro, JetBrains Mono, OFL) ship in `src/assets/fonts/` and are served publicly at `/assets/fonts/{name}` for the panel and registered by `theme/page.py` for Flet (one family per weight, since Flet maps one file per family). The Flet app is `src/ui/`: `theme/colors.py` (`COLORS` + font family constants) and `theme/styles.py` hold the tokens; `App._build_ui()` builds every control and is called again by `_set_language()`, because `strings.set_language()` only changes what `get_string` returns for controls built afterwards. Profile rows share one column grid (`profile_card.COLUMNS`) with the header row.
+**UI.** The web panel is one static file, `src/web/index.html` (no build step, no external requests), served at `/`; its design tokens are the CSS custom properties in `:root` and its strings live in its own `I18N` object (zh + en), not in `strings.py`. Fonts (Be Vietnam Pro, JetBrains Mono, OFL) ship in `src/assets/fonts/` and are served publicly at `/assets/fonts/{name}` for the panel. Profile rows share one column grid with the header row.
 
 ## Conventions
 
 - UI strings are never hard-coded: add the key to **both** `en` and `vi` in `src/core/strings.py` and use `get_string("key")`. `tests/test_strings.py` fails if a key is missing in either language.
-- UI work: read `DESIGN.md` (visual system) and `PRODUCT.md` (users, constraints) first. Use the tokens (`COLORS` keys, CSS custom properties), never new hex values. Fox orange is only for things you can press; Stop is ink, not red. Status reads by form as well as colour (live = violet double-rule stamp, starting = grey single rule, failed = struck red single rule). Every data cell in a profile row keeps two lines. Change the desktop app and the web panel together so both surfaces stay one product.
+- UI work: read `DESIGN.md` (visual system) and `PRODUCT.md` (users, constraints) first. Use the tokens (CSS custom properties), never new hex values. Fox orange is only for things you can press; Stop is ink, not red. Status reads by form as well as colour (live = violet double-rule stamp, starting = grey single rule, failed = struck red single rule). Every data cell in a profile row keeps two lines.
 - In Chinese copy, keep industry terms in English: profile, proxy, cookie, fingerprint, engine, timezone, locale, headless, API, MCP.
 - Profile names become directory names: always pass them through `validate_profile_name`.
 - Proxies go through `utils/proxy_parser.parse_proxy` (accepts `[scheme://][user:pass@]host:port` and `host:port:user:pass`); validation is `utils/validation.validate_proxy_format`.

@@ -18,6 +18,9 @@
 - Dữ liệu cũ được nâng cấp tại chỗ: profile thiếu `novnc`/`captcha` nhận `false`, có ghi `schema_version.json`; nếu `runtime.json` khác phiên bản đang chạy, FoxProfile sao lưu profile vào `backups/` rồi từ chối khởi động, không tự xóa hay tạo lại profile.
 - Cấu hình mới: `FOXPROFILE_WS_MODE`, `FOXPROFILE_WS_PORT`, `FOXPROFILE_PUBLIC_WS_HOST`, `FOXPROFILE_NOVNC_RESOLUTION`, `FOXPROFILE_TWOCAPTCHA_API_KEY`; mỗi profile có thêm hai cờ `novnc` và `captcha`.
 
+### 移除
+- 移除 Flet 桌面端，只保留 web 面板、REST API 和 MCP 三个入口；`flet` 依赖一并删除。桌面端相关测试与文档段落同步移除，代码仍可从 git 历史找回。
+
 ## [2.4.1] - 2026-11-18
 
 ### Sửa

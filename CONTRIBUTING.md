@@ -58,14 +58,13 @@ src/
   api/          REST API (FastAPI): routes, schemas, token auth, /mcp over HTTP
   mcp_server/   MCP tools (client of the REST API; stdio entry: foxprofile_mcp.py)
   web/          web panel (one HTML file, no build step)
-  server.py     server mode entry point (API + panel, no desktop UI)
+  server.py     entry point: API + web panel
   core/         cấu hình, log, chuỗi đa ngôn ngữ
   models/       dataclass Profile
   services/
     browser/    khởi chạy Camoufox, vân tay, cookie, điều khiển trang (control.py)
     profile/    lưu, xuất/nhập profile
     proxy/      kiểm tra proxy, Kiểm tra IP (đối chiếu GeoIP)
-  ui/           giao diện Flet: components, dialogs, actions
   utils/        kiểm tra tên, phân tích proxy
 tests/          pytest
 ```

@@ -6,7 +6,7 @@
 
 web
 
-Two surfaces share one product: a desktop app built with Flet (Python, Flutter renderer; `src/ui/`) and a browser web panel served by the FastAPI server (`src/web/index.html`, one file, no build step). Neither follows iOS/Android native design language.
+One product, one front end: a browser web panel served by the FastAPI server (`src/web/index.html`, one file, no build step), backed by the REST API and MCP server. It does not follow iOS/Android native design language.
 
 ## Users
 
@@ -24,8 +24,7 @@ Open source (MIT), runs on the user's own machine or VPS, no account and no per-
 
 ## Operating Context
 
-- Desktop: `python -m src.main` on Windows, macOS or Linux; the API runs alongside on `127.0.0.1:8000`.
-- Server: `python -m src.server` on a VPS behind HTTPS; the web panel at `/` is token-protected and includes a remote screen view that accepts clicks and typing.
+- Server: `python -m src.server` on the user's machine or a VPS behind HTTPS; the web panel at `/` is token-protected and includes a remote screen view that accepts clicks and typing. Browsers run hidden by default.
 - Core tasks: create/edit a profile (name, engine, OS, proxy, timezone, locale), launch/stop, bulk launch/stop/delete, search by name or proxy, check proxy, Check IP (exit IP vs Cloudflare/ipinfo/ip-api with warnings), cookie export/import (JSON, Netscape), new fingerprint, profile ZIP export/import, connect an AI agent over MCP, read the activity log.
 - Sessions are long; users scan many cards at once and repeat the same actions many times a day.
 
@@ -33,8 +32,8 @@ Open source (MIT), runs on the user's own machine or VPS, no account and no per-
 
 - Profile fields: name, engine (`camoufox` | `chrome`, fixed after creation), OS (`windows` | `macos` | `linux`), proxy (`[scheme://][user:pass@]host:port` or `host:port:user:pass`), optional pinned timezone (IANA) and locale.
 - Cookie and fingerprint operations require the profile's browser to be stopped.
-- Desktop UI is limited to what Flet 1.0 controls can render; the web panel is a single static HTML file with inline CSS/JS and no external requests at runtime (it must work offline and on a locked-down VPS).
-- All UI strings live in `src/core/strings.py` (desktop) and the panel's own dictionary, in both `vi` and `en`.
+- The web panel is a single static HTML file with inline CSS/JS and no external requests at runtime (it must work offline and on a locked-down VPS).
+- UI strings live in the panel's own dictionary, in both `zh` and `en`; service messages come from `src/core/strings.py`.
 
 ## Brand Commitments
 
@@ -45,7 +44,7 @@ Open source (MIT), runs on the user's own machine or VPS, no account and no per-
 
 ## Evidence on Hand
 
-- Screenshots of the current UI: `docs/images/main.png` (desktop), `panel.png`, `panel-viewer.png`, `cookies.png`, `mcp-guide.png` (web panel), `profile-dialog.png` (desktop).
+- Screenshots of the current UI: `docs/images/panel.png`, `panel-viewer.png`, `cookies.png`, `mcp-guide.png`, `profile-dialog.png` (web panel).
 - README (vi/en) describing every feature. No user testimonials, usage numbers or customer names exist; do not invent them.
 
 ## Product Principles
@@ -53,5 +52,5 @@ Open source (MIT), runs on the user's own machine or VPS, no account and no per-
 1. Speed for repeated work: the most frequent actions (launch, stop, find a profile) take one click and are always in the same place.
 2. State at a glance: whether a profile is running, which proxy/IP and device it presents, and anything that would leak (geo mismatch, datacenter IP) must be visible without opening it.
 3. Safety over convenience for destructive or leaking actions: deleting profiles, cookies and credentials needs a clear confirmation; credentials are never shown in full.
-4. One product, two surfaces: desktop and web panel offer the same tasks with the same vocabulary.
+4. One product, one surface: the web panel offers every task with the same vocabulary.
 5. Honest about limits: known limitations (such as the Chrome engine's) and failures are labeled plainly, not hidden.
