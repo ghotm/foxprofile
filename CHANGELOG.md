@@ -11,6 +11,7 @@
 - **Phiên trình duyệt dùng chung qua WebSocket**: mở một cổng `ws://<host>:9300/p/<tên>?token=...`; nhiều client Playwright dùng cùng context với fingerprint, proxy, timezone và cookie của profile, và REST/MCP cũng đi qua chính trình duyệt đó. Thêm `GET /browser/<tên>/ws`, `POST`/`DELETE /browser/<tên>/ws-lock`; trong lúc khóa, launch và thao tác trang trả 409 `profile_busy`. Đóng context bị từ chối; `browser.close()` được trả thành công giả rồi ngắt riêng client đó; muốn kết thúc profile thì gọi stop.
 - **Giải captcha** (bật theo profile, mặc định tắt): `POST /browser/<tên>/page/detect-captcha` và `POST /browser/<tên>/page/solve-captcha`; hỗ trợ Turnstile/Interstitial dạng bấm và reCAPTCHA v2/v3/CutCaptcha qua `FOXPROFILE_TWOCAPTCHA_API_KEY`. MCP có thêm `browser_detect_captcha`, `browser_solve_captcha`.
 - MCP có thêm `browser_get_ws`, `browser_ws_lock`, `browser_ws_unlock`, `browser_export_ws_state`.
+- **挑战检测与等待层**（`src/services/challenge/`，移植自 trawl）：从 HTML、响应头与状态码按固定优先级判定 16 类挑战（Cloudflare 间歇页/Turnstile、Imperva、Akamai、DDoS-Guard、AWS WAF、DataDome、DuckDuckGo、Anubis、ALTCHA、Friendly Captcha、CAP、hCaptcha、reCAPTCHA、Shumei）；`cf-mitigated`、`x-amzn-waf-action`、`x-dd-b` 等响应头优先于页面标记，被动 telemetry 不单独构成挑战。另含按厂商轮询的 7 个等待器、`aws-waf-token`/`datadome` cookie 快照，以及解法跑完后的终态复核（`persistentBrowserWall`）。本批只有纯函数与轮询逻辑，不含点击求解与 PoW，尚未接线到 REST/MCP。
 - Tài liệu `docs/WS.md` (quy ước client WebSocket) và `docs/DEPLOY.md` (Docker, volume, khôi phục sau rebuild).
 
 ### Thay đổi

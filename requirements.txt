@@ -3,6 +3,8 @@ camoufox[geoip] @ git+https://github.com/daijro/camoufox.git@4c909d6975a4030b82d
 playwright==1.62.0
 playwright-captcha @ git+https://github.com/techinz/playwright-captcha.git@ce72ed0d4a0155dc7059361258701221df0e9396
 aiofiles
+# Challenge detection parses hostile HTML; cssselect adds the CSS query layer.
+lxml[cssselect]>=5.0
 websockify>=0.13.0
 python-dotenv>=1.0.0
 tzdata>=2026.6; sys_platform == "win32"
