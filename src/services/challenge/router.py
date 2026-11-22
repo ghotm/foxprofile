@@ -10,11 +10,13 @@
 与源实现对齐、但容易被忽略的规则：
 
 - **等待器与求解器职责不同**。前者等墙自己过去（``cf_clearance``、标题轮询），
-  后者只驱动页面内的 widget（Turnstile 独立 widget、ALTCHA、Friendly、CAP），
-  然后把控制权交回同一套终态复核。求解器只触发、不写回 DOM。
-- **还没有求解器的 widget 不是墙**。hCaptcha / reCAPTCHA / 数美 / DuckDuckGo
-  的异常页都要人（或后续批次的 solver）在页面里操作，等待只会空转到超时，
-  所以直接报 ``captcha-required``。
+  后者只驱动页面内的 widget（Turnstile 独立 widget、ALTCHA、Friendly、CAP、数美），
+ 然后把控制权交回同一套终态复核。求解器只触发、不写回 DOM。
+- **GeeTest 走"页面内 widget"通道**（:mod:`.solvers.embedded`）。它没有自己的
+  ``ChallengeType``，检测结果是 ``none``；因此先用 HTML 正则预筛，命中才碰页面。
+- **还没有求解器的 widget 不是墙**。hCaptcha / reCAPTCHA / DuckDuckGo 的异常页都
+  要人（或后续批次的 solver）在页面里操作，等待只会空转到超时，所以直接报
+  ``captcha-required``。
 - **``ok`` 之后仍要看一眼页面**。等待器/求解器的通过证据（``cf_clearance``、
   标题轮询、隐藏 input 的 token）可能早于一次没跟上的跳转，
   ``persistent_browser_wall`` 用结束后的页面内容与 URL 做最后裁决；仍是墙就把
@@ -31,7 +33,8 @@ from src.core.logging import get_logger
 from .browser_wall import persistent_browser_wall
 from .budget import Budget
 from .detect import detect_challenge_type
-from .solvers import solve_altcha, solve_cap, solve_friendly
+from .solvers import solve_altcha, solve_cap, solve_friendly, solve_shumei
+from .solvers.embedded import has_embedded_marker, solve_embedded
 from .types import ChallengeOutcome, ChallengeType, Resolution
 from .waiters import (
     wait_akamai,
@@ -196,6 +199,17 @@ async def _cap(
     return await solve_cap(page, budget)
 
 
+async def _shumei(
+    page: Any,
+    budget: Budget,
+    *,
+    url: str,
+    headers: Mapping[str, str] | None,
+    click: Callable[[], Awaitable[object]] | None,
+) -> Resolution:
+    return await solve_shumei(page, budget)
+
+
 # 页面内 widget → 各自只触发、不写回的求解器。它们需要的是页面 DOM（``evaluate``
 # 与 CAP 的坐标点击），而不是等待器的 ``WaitPage``；统一签名由上面的适配器补齐。
 DEFAULT_SOLVERS: dict[ChallengeType, ChallengeSolver] = {
@@ -203,14 +217,14 @@ DEFAULT_SOLVERS: dict[ChallengeType, ChallengeSolver] = {
     "altcha": _altcha,
     "friendly-captcha": _friendly,
     "cap": _cap,
+    "shumei": _shumei,
 }
 
-# 还没有求解器的页面内 widget：M5 才做。这些是页面内容而不是拦截墙，等下去只会
-# 白白消耗掉整个预算，所以直接报 captcha-required。
+# 还没有求解器的页面内 widget：hCaptcha / reCAPTCHA 与 DuckDuckGo 的异常页都是
+# 页面内容而不是拦截墙，等下去只会白白消耗掉整个预算，所以直接报 captcha-required。
 PAGE_CAPTCHA_TYPES: dict[ChallengeType, Resolution] = {
     "hcaptcha": "captcha-required",
     "recaptcha": "captcha-required",
-    "shumei": "captcha-required",
     "duckduckgo": "captcha-required",
 }
 
@@ -251,6 +265,43 @@ def _final_status(status: int | None) -> int | None:
     return None if status in _STALE_WALL_STATUSES else status
 
 
+async def _final_outcome(
+    page: Any, *, url: str, status: int | None, challenge: ChallengeType
+) -> ChallengeOutcome:
+    """读结束后的页面内容与 URL 做终态复核；仍是墙就降级为 ``blocked``。"""
+    wall = persistent_browser_wall(
+        await _content(page),
+        getattr(page, "url", "") or url,
+        None,
+        _final_status(status),
+        challenge,
+    )
+    if wall is not None:
+        return ChallengeOutcome(challenge, "blocked", reason=wall.reason)
+    return ChallengeOutcome(challenge, "ok")
+
+
+async def _embedded_outcome(
+    page: Any, budget: Budget, *, url: str, status: int | None, html: str | bytes | None
+) -> ChallengeOutcome:
+    """``challenge == "none"`` 时的 embedded 通道（GeeTest 等页面内 widget）。
+
+    ``html`` 与 :func:`~.solvers.embedded.has_embedded_marker` 同契约，接受
+    ``str``、``bytes`` 或 ``None``，不在这里假设调用方一定给 ``str``。
+
+    ``ok`` 既可能是"解出来了"也可能是"没尝试"：两种情况都交给终态复核，由页面
+    现状决定最终归宿；其它 resolution 是定论，原样返回。
+    """
+    try:
+        resolution = await solve_embedded(page, budget, html)
+    except Exception as exc:  # noqa: BLE001 - 求解器异常不能冒泡到 REST
+        logger.debug("embedded 求解器异常，交回人工：%s", type(exc).__name__)
+        return ChallengeOutcome("none", "captcha-required")
+    if resolution != "ok":
+        return ChallengeOutcome("none", resolution)
+    return await _final_outcome(page, url=url, status=status, challenge="none")
+
+
 async def route_challenge(
     page: Any,
     budget: Budget,
@@ -262,6 +313,7 @@ async def route_challenge(
     click_enabled: bool,
     waiters: Mapping[ChallengeType, ChallengeWaiter] | None = None,
     solvers: Mapping[ChallengeType, ChallengeSolver] | None = None,
+    solve_embedded: bool = True,
 ) -> ChallengeOutcome:
     """按检测结果分派挑战处理，返回类型与最终归宿。
 
@@ -273,11 +325,17 @@ async def route_challenge(
     ``blocked``。默认两张表由不同执行者组成且互不重叠，覆盖参数只影响自己那张表；
     如果调用方通过覆盖参数让同一类型同时落进两张表，等待器优先（表顺序即语义），
     不会再调用求解器。
+
+    检测为 ``none`` 时通常立刻返回；若 ``solve_embedded`` 为真且 HTML 命中
+    GeeTest 标记，则先走 embedded 通道（:mod:`.solvers.embedded`），普通页面不会
+    因此多付一次页面探针。
     """
     challenge = detect_challenge_type(html, headers, status)
     if challenge == "none":
-        # 没有墙：一行浏览器交互都不该发生。
-        return ChallengeOutcome("none", "ok")
+        if not solve_embedded or not has_embedded_marker(html):
+            # 没有墙、也没有页面内 widget 的迹象：一行浏览器交互都不该发生。
+            return ChallengeOutcome("none", "ok")
+        return await _embedded_outcome(page, budget, url=url, status=status, html=html or "")
 
     waiter_table: dict[ChallengeType, ChallengeWaiter] = {**DEFAULT_WAITERS, **(waiters or {})}
     solver_table: dict[ChallengeType, ChallengeSolver] = {**DEFAULT_SOLVERS, **(solvers or {})}
@@ -318,13 +376,4 @@ async def route_challenge(
     # 主文档响应），拿它们复核会把刚通过的页面误判成墙：
     # - 响应头里的 ``cf-mitigated`` 只在首次挑战响应上，之后不会更新，一律不传；
     # - 403/429/503 同理；2xx/3xx 仍是"文档成功"的有效证据，Anubis 复核要用。
-    wall = persistent_browser_wall(
-        await _content(page),
-        getattr(page, "url", "") or url,
-        None,
-        _final_status(status),
-        challenge,
-    )
-    if wall is not None:
-        return ChallengeOutcome(challenge, "blocked", reason=wall.reason)
-    return ChallengeOutcome(challenge, "ok")
+    return await _final_outcome(page, url=url, status=status, challenge=challenge)

@@ -361,7 +361,7 @@ curl "http://127.0.0.1:8000/api/v1/profiles/tiktok-us-02/cookies?format=netscape
 }
 ```
 
-Without the parameter the body is exactly what it was before. `challenge` is present even when nothing was detected (`type: "none"`, `resolution: "ok"`), so a caller only tests one key. `solved` lists page widgets solved on the way; it stays empty for now (a successful solve only shows in `resolution`) and is filled in a later batch. `reason` carries a short text only when the result is a downgrade, such as `cloudflare-wall`.
+Without the parameter the body is exactly what it was before. `challenge` is present even when nothing was detected (`type: "none"`, `resolution: "ok"`), so a caller only tests one key. When a GeeTest marker is found but cannot be solved, `type` is still `"none"` while `resolution` is not `ok`; clients should decide on `resolution`. `solved` lists page widgets solved on the way; it stays empty for now (a successful solve only shows in `resolution`) and is filled in a later batch. `reason` carries a short text only when the result is a downgrade, such as `cloudflare-wall`.
 
 | `resolution` | Meaning |
 | --- | --- |
@@ -371,7 +371,16 @@ Without the parameter the body is exactly what it was before. `challenge` is pre
 | `captcha-required` | Needs a person or a solver |
 | `ip-blocked` | The site refused outright; change the IP or proxy |
 
-This batch waits out Cloudflare interstitials, Imperva, Akamai, DDoS-Guard, AWS WAF, DataDome and Anubis, and the Cloudflare four-stage click chain needs `click_stealth` on the profile; with it off the wait still runs but no click is attempted. It also drives the page-embedded widgets it can trigger: a standalone Turnstile widget (waits for the token; with `click_stealth` on it clicks at most three times and, like the source, never sends keyboard input), ALTCHA (calls the widget's own `verify()`; the local ALTCHA v1 PoW lives in `pow/` and is never injected into the live page), Friendly Captcha (v2 calls `start()`; v1 needs the native library and degrades to `captcha-required` without it; point `FOXPROFILE_POW_LIB` at it, and the older name `FOXPROFILE_POWSOLVE_LIB` is still read as a fallback) and CAP (`cap-widget`: `solve()` first, otherwise a coordinate click on the shadow-DOM trigger). A solver only triggers the widget and never writes the hidden input. hCaptcha, reCAPTCHA, Shumei and DuckDuckGo still answer `captcha-required` straight away; GeeTest is not a separate challenge type and is not solved yet either. Those arrive in a later batch.
+This batch waits out Cloudflare interstitials, Imperva, Akamai, DDoS-Guard, AWS WAF, DataDome and Anubis, and the Cloudflare four-stage click chain needs `click_stealth` on the profile; with it off the wait still runs but no click is attempted. It also drives the page-embedded widgets it can trigger: a standalone Turnstile widget (waits for the token; with `click_stealth` on it clicks at most three times and, like the source, never sends keyboard input), ALTCHA (calls the widget's own `verify()`; the local ALTCHA v1 PoW lives in `pow/` and is never injected into the live page), Friendly Captcha (v2 calls `start()`; v1 needs the native library and degrades to `captcha-required` without it; point `FOXPROFILE_POW_LIB` at it, and the older name `FOXPROFILE_POWSOLVE_LIB` is still read as a fallback) and CAP (`cap-widget`: `solve()` first, otherwise a coordinate click on the shadow-DOM trigger). A solver only triggers the widget and never writes the hidden input. hCaptcha, reCAPTCHA and DuckDuckGo still answer `captcha-required` straight away; those arrive in a later batch.
+
+Two more widgets are solved, with narrower support:
+
+| Widget | How it is reached | Supported form and limits |
+| --- | --- | --- |
+| GeeTest | Not a separate `ChallengeType`: when detection says `none`, a cheap HTML prefilter (`geetest` / `gt_container` / `initGeetest`, case-insensitive) decides whether the page is touched at all; otherwise the page's own widget is driven and the result goes through the same final wall check | v4 slider only. v3 goes through the screenshot notch fallback; click-select, icon-select and invisible modes are not supported. Widgets inside an iframe are not handled. |
+| Shumei | `DEFAULT_SOLVERS["shumei"]`, next to the other page-embedded widgets | Only `mode-spatial_select` with a "smallest + single colour" prompt; every other mode answers `captcha-required` immediately. Widgets inside an iframe are not handled. |
+
+Both analyse the challenge screenshot offline, so `Pillow` is now a runtime dependency; no external solving service is called. The final wall check still runs after either solver reports `ok`, so a page that is still a wall ends as `blocked`.
 
 The 45 seconds start after `goto`, so a slow page adds to the total. This action alone gets a 90-second page-action timeout (all other actions keep 60); a request still outliving it ends as a 504 instead of returning a `challenge`. MCP's `browser_navigate(profile, url)` does not expose `handle_challenge` yet.
 

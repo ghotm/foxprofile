@@ -5,6 +5,8 @@ playwright-captcha @ git+https://github.com/techinz/playwright-captcha.git@ce72e
 aiofiles
 # Challenge detection parses hostile HTML; cssselect adds the CSS query layer.
 lxml[cssselect]>=5.0
+# Challenge solvers analyse captcha screenshots offline; Pillow is the only image dep.
+Pillow>=10
 websockify>=0.13.0
 python-dotenv>=1.0.0
 tzdata>=2026.6; sys_platform == "win32"

@@ -34,6 +34,15 @@ from tests.challenge.fixtures import cloudflare as cf
 
 URL = "https://example.test/page"
 
+# 数美 spatial_select 的挂载点：检测器据此判成 "shumei"。
+SHUMEI_HTML = (
+    '<div class="shumei_captcha_wrapper mode-spatial_select">'
+    '<img class="shumei_captcha_loaded_img_bg"></div>'
+)
+
+# GeeTest 不是 ChallengeType：检测结果是 "none"，只有这个标记能把它带进 embedded 通道。
+GEETEST_HTML = '<script src="https://static.geetest.com/static/js/gt.4.1.0.js"></script>'
+
 
 class FakeMouse:
     """CAP 的点击路径按坐标点 shadow DOM 里的 trigger。"""
@@ -57,8 +66,10 @@ class FakePage:
         self.html = html
         self.mouse = FakeMouse()
         self.scripts: list[str] = []
+        self.content_calls = 0
 
     async def content(self) -> str:
+        self.content_calls += 1
         return self.html
 
     async def title(self) -> str:
@@ -89,6 +100,23 @@ class FakePage:
                     }
                 ],
             }
+        if "shumei-state" in script:
+            return {
+                "id": "sm-root",
+                "visible": True,
+                "verified": True,
+                "loaded": True,
+                "src": "puzzle-1",
+                "prompt": "点击图中最小的红色物体",
+                "width": 300,
+                "height": 150,
+                "x": 0,
+                "y": 0,
+            }
+        if "geetest-widget" in script:
+            return {"visible": True, "initializing": False}
+        if "geetest-success" in script:
+            return {"verified": True}
         if "cf-turnstile-response" in script:
             return {"present": True, "value": "turnstile-token-value"}
         if "turnstile.getResponse" in script:
@@ -97,10 +125,24 @@ class FakePage:
 
 
 class ExplodingContentPage(FakePage):
-    """终态复核不该被调用时用：读内容即失败。"""
+    """终态复核不该被调用时用：读内容即失败。
+
+    ``message`` 允许用例说明自己期望的语义，避免失败信息误导排查方向。
+    """
+
+    def __init__(
+        self,
+        html: str = "",
+        url: str = URL,
+        *,
+        message: str = "post-ok wall check must not run",
+    ) -> None:
+        super().__init__(html, url)
+        self.message = message
 
     async def content(self) -> str:
-        raise AssertionError("post-ok wall check must not run")
+        self.content_calls += 1
+        raise AssertionError(self.message)
 
 
 def run_route(
@@ -113,6 +155,7 @@ def run_route(
     waiters: dict | None = None,
     solvers: dict | None = None,
     budget: Budget | None = None,
+    solve_embedded: bool = True,
 ) -> ChallengeOutcome:
     return asyncio.run(
         route_challenge(
@@ -125,6 +168,7 @@ def run_route(
             click_enabled=click_enabled,
             waiters=waiters,
             solvers=solvers,
+            solve_embedded=solve_embedded,
         )
     )
 
@@ -280,6 +324,7 @@ def test_click_callback_is_cloudflare_only() -> None:
         ("altcha", pow.ALTCHA_WIDGET_HTML, 200, "altcha-state"),
         ("friendly-captcha", pow.FRIENDLY_CAPTCHA_WIDGET_HTML, 200, "friendly-state"),
         ("cap", '<cap-widget data-cap-api-endpoint="/api/"></cap-widget>', 200, "cap-state"),
+        ("shumei", SHUMEI_HTML, 200, "shumei-state"),
     ],
 )
 def test_page_widgets_go_to_their_solver(challenge_type, html, status, marker) -> None:
@@ -300,14 +345,13 @@ def test_page_widgets_go_to_their_solver(challenge_type, html, status, marker) -
     [
         ("hcaptcha", '<div class="h-captcha"></div>', 200),
         ("recaptcha", '<div class="g-recaptcha" data-sitekey="owned"></div>', 200),
-        ("shumei", '<div class="smCaptcha"></div>', 200),
         ("duckduckgo", duckduckgo.DUCKDUCKGO_ANOMALY_CHALLENGE, 202),
     ],
 )
 def test_page_widgets_without_a_solver_report_captcha_required(
     challenge_type, html, status
 ) -> None:
-    """还没接线的 widget（M5）：直接报 captcha-required，绝不进任何执行者。"""
+    """还没接线的 widget（hCaptcha / reCAPTCHA / DuckDuckGo）：直接报 captcha-required。"""
     waiters, waiter_calls = idle_waiters()
     solvers, solver_calls = idle_solvers()
     outcome = run_route(html, status=status, waiters=waiters, solvers=solvers)
@@ -323,6 +367,7 @@ def test_page_widgets_without_a_solver_report_captcha_required(
         ("altcha", pow.ALTCHA_WIDGET_HTML, 200),
         ("friendly-captcha", pow.FRIENDLY_CAPTCHA_WIDGET_HTML, 200),
         ("cap", '<cap-widget data-cap-api-endpoint="/api/"></cap-widget>', 200),
+        ("shumei", SHUMEI_HTML, 200),
     ],
 )
 def test_solver_captcha_required_is_not_retried(challenge_type, html, status) -> None:
@@ -389,6 +434,7 @@ def test_turnstile_click_disables_the_keyboard(monkeypatch: pytest.MonkeyPatch) 
         ("altcha", pow.ALTCHA_WIDGET_HTML, 200),
         ("friendly-captcha", pow.FRIENDLY_CAPTCHA_WIDGET_HTML, 200),
         ("cap", '<cap-widget data-cap-api-endpoint="/api/"></cap-widget>', 200),
+        ("shumei", SHUMEI_HTML, 200),
     ],
 )
 def test_solver_exception_degrades_to_captcha_required(challenge_type, html, status) -> None:
@@ -474,3 +520,87 @@ def test_post_wall_watch_uses_the_final_url() -> None:
         ),
     )
     assert outcome == ChallengeOutcome("akamai", "blocked", reason="google-sorry-wall")
+
+
+def test_shumei_ok_still_behind_a_wall_is_downgraded_to_blocked() -> None:
+    """数美求解成功不算数：页面现状仍有墙 → blocked（复用终态复核）。"""
+    outcome = run_route(SHUMEI_HTML, status=200, page=FakePage(cf.CF_CHL_OPT_SCRIPT))
+    assert outcome == ChallengeOutcome("shumei", "blocked", reason="cloudflare-wall")
+
+
+def test_geetest_without_a_marker_never_touches_the_page() -> None:
+    """``none`` 页面上 HTML 没有 GeeTest 标记：evaluate 与 content 都不能多付。"""
+    page = ExplodingContentPage(
+        "<html><title>docs</title><body>nothing here</body></html>",
+        message="router must not read content when there is no embedded marker",
+    )
+    outcome = run_route("<html><title>docs</title><body>nothing here</body></html>", page=page)
+
+    assert outcome == ChallengeOutcome("none", "ok")
+    assert page.scripts == []
+    assert page.content_calls == 0
+
+
+def test_geetest_marker_routes_into_the_embedded_channel() -> None:
+    """HTML 预筛命中后才会看页面：发现 widget → 求解 → 干净页面仍报 ``ok``。"""
+    page = FakePage("<html><title>Owned</title><body>real content</body></html>")
+
+    outcome = run_route(GEETEST_HTML, page=page)
+
+    assert outcome == ChallengeOutcome("none", "ok")
+    assert any("geetest-widget" in script for script in page.scripts), page.scripts
+    assert any("geetest-success" in script for script in page.scripts), page.scripts
+
+
+def test_marker_with_embedded_switched_off_skips_the_channel(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``solve_embedded=False`` 时即使 HTML 命中也不进入嵌入通道。
+
+    按实现，这一分支直接返回 ``none``/``ok``，连终态复核都不跑；因此 ``content``
+    也不该被读取。用探针替换 ``solve_embedded``，确认嵌入通道根本没有被调用。
+    """
+    page = FakePage()
+    called = False
+
+    async def embedded(page, budget, html):
+        nonlocal called
+        called = True
+        return "ok"
+
+    monkeypatch.setattr(challenge_router, "solve_embedded", embedded)
+    outcome = run_route(GEETEST_HTML, page=page, solve_embedded=False)
+
+    assert outcome == ChallengeOutcome("none", "ok")
+    assert called is False
+    assert page.scripts == []
+    assert page.content_calls == 0
+
+
+@pytest.mark.parametrize("resolution", ["captcha-required", "timeout"])
+def test_embedded_non_ok_resolution_passes_through(
+    monkeypatch: pytest.MonkeyPatch, resolution: str
+) -> None:
+    """embedded 通道说需要人工/超时：作为整体 resolution 立刻返回，不跑终态复核。"""
+
+    async def embedded(page, budget, html):
+        return resolution
+
+    monkeypatch.setattr(challenge_router, "solve_embedded", embedded)
+    outcome = run_route(GEETEST_HTML, page=ExplodingContentPage(GEETEST_HTML))
+
+    assert outcome == ChallengeOutcome("none", resolution)
+
+
+def test_embedded_ok_still_runs_the_final_wall_check(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """embedded 报 ``ok`` 之后仍要看页面现状：仍是墙就降级为 blocked。"""
+
+    async def embedded(page, budget, html):
+        return "ok"
+
+    monkeypatch.setattr(challenge_router, "solve_embedded", embedded)
+    outcome = run_route(GEETEST_HTML, page=FakePage(cf.CF_CHL_OPT_SCRIPT))
+
+    assert outcome == ChallengeOutcome("none", "blocked", reason="cloudflare-wall")
