@@ -14,6 +14,7 @@ as the panel's Stop button, so cookies and open tabs are written to disk.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import threading
 import time
 from collections.abc import Callable
@@ -140,10 +141,8 @@ class IdleReaper:
         if task is None:
             return
         task.cancel()
-        try:
+        with contextlib.suppress(asyncio.CancelledError):
             await task
-        except asyncio.CancelledError:
-            pass
         logger.info("Idle reaper stopped")
 
     async def _run(self) -> None:
