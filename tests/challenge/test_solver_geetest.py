@@ -276,7 +276,12 @@ class _FakePage:
             assert isinstance(arg, str), "几何探针需要选择器字符串"
             self.box_reads.append(arg)
             series = self._boxes.get(arg)
-            return None if series is None else series.take()
+            if series is None:
+                return None
+            value = series.take()
+            # 用例可以传 callable，按"第几次读"动态返回几何：这样才测得出
+            # "连续两次稳定"与"取图后重读"（静态序列会被前面的采样吃光）。
+            return value(self) if callable(value) else value
         raise AssertionError(f"未预期的 evaluate 脚本: {expression!r}")
 
     async def screenshot(self, **kwargs: Any) -> bytes:
@@ -335,19 +340,38 @@ def test_verify_button_is_clicked_once_then_the_piece_is_dragged() -> None:
 def test_geometry_is_reread_after_the_images_are_sampled() -> None:
     """``geetest.ts:86-89``：弹窗取图期间还在动，距离必须用取图后的几何。
 
-    fake 让首读的 ``image.x`` 是 1000：若实现沿用就绪窗口的旧盒子，gap=1093 会超轨道，
-    这一轮被判定为非法距离（``max_attempts=1`` 下直接失败）。
+    几何按"取图发生过没有"动态返回：就绪窗口两次采样都看到 ``x=0``（因此稳定），
+    取图之后 ``x`` 才变成 10。gap = 10 + 93 = 103 → 终点 15 + 103 = 118；若实现沿用
+    取图前的旧盒子，终点会是 108。删掉重读逻辑这条测试必红。
     """
-    page = _slide_page(
-        boxes={
-            geetest_solver.PUZZLE_IMAGE: [
-                {"x": 1000.0, "y": 0.0, "width": float(_BG_W), "height": float(_BG_H)},
-                {"x": 0.0, "y": 0.0, "width": float(_BG_W), "height": float(_BG_H)},
-            ]
-        }
-    )
+
+    def moved_after_sampling(page: _FakePage) -> dict[str, Any]:
+        x = 0.0 if page.image_reads == 0 else 10.0
+        return {"x": x, "y": 0.0, "width": float(_BG_W), "height": float(_BG_H)}
+
+    page = _slide_page(boxes={geetest_solver.PUZZLE_IMAGE: [moved_after_sampling]})
     assert run(geetest_solver.solve_geetest(page, Budget(5_000), poll_ms=1, max_attempts=1)) == "ok"
-    assert page.mouse.moves[-1] == (_DRAG_END, _HANDLE_CENTER[1], 1)
+    assert page.mouse.moves[-1] == (118.0, _HANDLE_CENTER[1], 1)
+
+
+def test_geometry_must_be_stable_across_two_samples() -> None:
+    """``geetest.ts:64-80``：三 box 要连续两次采样一致（每字段差 <0.5px）才开拖。
+
+    就绪窗口前两次采样故意差 25px：第一次读到 5、第二次读到 30，必须再采一次确认
+    30 稳定后才拖动。若实现只看一次采样，这一用例的采样计数与终点都会错。
+    """
+
+    def settling_puzzle(page: _FakePage) -> dict[str, Any]:
+        reads = page.box_reads.count(geetest_solver.PUZZLE_IMAGE)
+        x = 5.0 if reads <= 2 else 30.0
+        return {"x": x, "y": 0.0, "width": float(_BG_W), "height": float(_BG_H)}
+
+    page = _slide_page(boxes={geetest_solver.PUZZLE_IMAGE: [settling_puzzle]})
+    assert run(geetest_solver.solve_geetest(page, Budget(5_000), poll_ms=1, max_attempts=1)) == "ok"
+    # 挂载窗口 1 次 + 就绪窗口 3 次（两次不稳定的 + 一次确认）+ 取图后重读 1 次。
+    assert page.box_reads.count(geetest_solver.PUZZLE_IMAGE) == 5
+    # 用的是稳定后的 x=30：gap = 30 + 93 = 123 → 终点 15 + 123 = 138。
+    assert page.mouse.moves[-1] == (138.0, _HANDLE_CENTER[1], 1)
 
 
 # ---------------------------------------------------------------- 结果窗口 / 重试
