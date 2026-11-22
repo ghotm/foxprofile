@@ -68,7 +68,7 @@ def test_mcp_server_registers_expected_tools():
         "browser_click",
         "browser_screenshot",
     } <= names
-    assert "delete_profile" not in names  # deliberately not exposed to agents
+    assert "delete_profile" in names  # exposed since 2.5; REST refuses a running profile
 
 
 def _guarded_client():

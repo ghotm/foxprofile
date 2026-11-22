@@ -1,6 +1,10 @@
 """Tests for the MCP ws/captcha tools (task 10)."""
 
 import asyncio
+import io
+import urllib.error
+
+import pytest
 
 from src.mcp_server import server
 
@@ -17,6 +21,11 @@ def test_ws_tools_are_registered():
     names = _tool_names()
     assert {"browser_get_ws", "browser_ws_lock", "browser_ws_unlock"} <= names
     assert {"browser_export_ws_state", "browser_detect_captcha", "browser_solve_captcha"} <= names
+
+
+def test_profile_delete_and_settings_tools_are_registered():
+    names = _tool_names()
+    assert {"delete_profile", "get_settings", "update_settings"} <= names
 
 
 def test_create_profile_sends_flags(monkeypatch):
@@ -151,3 +160,80 @@ def test_solve_captcha_passes_kind(monkeypatch):
     method, path = calls[0][0][:2]
     assert (method, path) == ("POST", "/browser/alice/page/solve-captcha")
     assert calls[0][0][2] == {"kind": "turnstile"}
+
+
+def test_delete_profile_uses_delete_endpoint(monkeypatch):
+    calls = []
+    response = {"message": "Profile 'al/ice' deleted"}
+    monkeypatch.setattr(server, "_request", lambda *a, **k: calls.append((a, k)) or response)
+    assert run(server.delete_profile("al/ice")) == response
+    method, path = calls[0][0][:2]
+    assert (method, path) == ("DELETE", "/profiles/al%2Fice")
+    assert len(calls[0][0]) == 2 and not calls[0][1]  # no body sent
+
+
+def test_delete_profile_turns_404_into_foxprofile_error(monkeypatch):
+    def raise_404(*args, **kwargs):
+        raise urllib.error.HTTPError(
+            "http://127.0.0.1:8000/api/v1/profiles/ghost",
+            404,
+            "Not Found",
+            None,
+            io.BytesIO(b'{"detail": "Profile not found"}'),
+        )
+
+    monkeypatch.setattr(server.urllib.request, "urlopen", raise_404)
+    with pytest.raises(server.FoxProfileError) as excinfo:
+        run(server.delete_profile("ghost"))
+    # Same shape as every other tool: status code plus the API's own detail.
+    assert "404" in str(excinfo.value)
+    assert "Profile not found" in str(excinfo.value)
+
+
+def test_get_settings_uses_get_endpoint(monkeypatch):
+    calls = []
+    response = {"idle_release_minutes": 30}
+    monkeypatch.setattr(server, "_request", lambda *a, **k: calls.append((a, k)) or response)
+    assert run(server.get_settings()) == response
+    method, path = calls[0][0][:2]
+    assert (method, path) == ("GET", "/settings")
+    assert len(calls[0][0]) == 2 and not calls[0][1]  # no body sent
+
+
+def test_update_settings_sends_zero_in_body(monkeypatch):
+    # 0 means "off"; a truthiness filter would drop it and leave the old value.
+    calls = []
+    monkeypatch.setattr(server, "_request", lambda *a, **k: calls.append((a, k)) or {})
+    run(server.update_settings(0))
+    method, path = calls[0][0][:2]
+    assert (method, path) == ("PATCH", "/settings")
+    assert calls[0][0][2] == {"idle_release_minutes": 0}
+
+
+def test_update_settings_passes_value_and_response_through(monkeypatch):
+    calls = []
+    response = {"idle_release_minutes": 15}
+    monkeypatch.setattr(server, "_request", lambda *a, **k: calls.append((a, k)) or response)
+    assert run(server.update_settings(15)) == response
+    assert calls[0][0][:2] == ("PATCH", "/settings")
+    assert calls[0][0][2] == {"idle_release_minutes": 15}
+
+
+def test_update_settings_turns_422_into_foxprofile_error(monkeypatch):
+    def raise_422(*args, **kwargs):
+        raise urllib.error.HTTPError(
+            "http://127.0.0.1:8000/api/v1/settings",
+            422,
+            "Unprocessable Entity",
+            None,
+            io.BytesIO(
+                b'{"detail": [{"loc": ["body", "idle_release_minutes"], '
+                b'"msg": "Input should be less than or equal to 1440"}]}'
+            ),
+        )
+
+    monkeypatch.setattr(server.urllib.request, "urlopen", raise_422)
+    with pytest.raises(server.FoxProfileError) as excinfo:
+        run(server.update_settings(5000))
+    assert "422" in str(excinfo.value)
+    assert "less than or equal to 1440" in str(excinfo.value)

@@ -65,7 +65,7 @@ FoxProfile 免费且开源，由作者用业余时间维护，并将一直如此
 - **为快速扫视而设计的 profile 表格**：每行显示 engine、模拟设备、proxy（凭据隐藏）、timezone/locale 和状态。状态不仅靠颜色还靠形状区分：紫色双线印章加启动时间表示运行中，灰色单线表示启动中，红色划线印章表示启动失败。
 - **筛选与搜索**：按运行状态、有/无 proxy、Chrome engine 筛选（带计数）；按名称或 proxy 搜索。
 - **批量操作**：一次启动、停止或删除多个 profile。
-- **空闲自动释放**：运行中的 profile 在没有 WebSocket client、也没有 noVNC 观看者连接时，默认 60 分钟后自动停止（优雅停止，cookie 正常写入磁盘）。可在 web 面板或通过 `PATCH /api/v1/settings` 修改；设为 `0` 关闭。
+- **空闲自动释放**：运行中的 profile 在没有 WebSocket client、也没有 noVNC 观看者连接时，默认 60 分钟后自动停止（优雅停止，cookie 正常写入磁盘）。可在 web 面板、通过 `PATCH /api/v1/settings`，或用 MCP 工具 `get_settings`/`update_settings` 修改；设为 `0` 关闭。
 - **MCP server**，让 AI agent（Claude、Cursor……）启动 profile、浏览页面、点击、输入和截图。
 - **Server 模式 + web panel**，适合 VPS 部署：远程管理 profile 并查看其屏幕，由 token 保护。
 - **单容器 Docker。** `docker compose up -d --build` 一步得到 API、web panel、Firefox、Xvfb 和 noVNC 辅助工具；profile、cookie 和日志持久化在 `./data`。
@@ -193,13 +193,14 @@ Claude Desktop 只能启动本地 MCP server：在同一台机器上使用 `foxp
 
 | 分组 | 工具 |
 | --- | --- |
-| Profile | `list_profiles`, `get_profile`, `create_profile`, `update_profile`, `launch_profile`, `stop_profile`, `running_profiles` |
+| Profile | `list_profiles`, `get_profile`, `create_profile`, `update_profile`, `delete_profile`, `launch_profile`, `stop_profile`, `running_profiles` |
 | Cookie 与 fingerprint | `export_cookies`, `import_cookies`, `get_fingerprint`, `reset_fingerprint`, `check_proxy`, `check_profile_ip` |
 | 页面 | `browser_navigate`, `browser_back`, `browser_snapshot`, `browser_get_text`, `browser_click`, `browser_click_at`, `browser_type`, `browser_press`, `browser_wait_for`, `browser_screenshot`, `browser_evaluate` |
 | 标签页 | `browser_tabs`, `browser_tab_new`, `browser_tab_select`, `browser_tab_close` |
 | 共享会话与验证码 | `browser_get_ws`, `browser_ws_lock`, `browser_ws_unlock`, `browser_export_ws_state`, `browser_detect_captcha`, `browser_solve_captcha` |
+| 设置 | `get_settings`, `update_settings` |
 
-有意**不提供**删除工具，避免 agent 误删账号的 cookie。只能打开 `http`、`https` 和 `about:blank`；`file://` 和 `about:config` 被阻止。
+`delete_profile` 会先拒绝仍在运行的 profile，然后连同它的数据目录与 fingerprint 一起删除，无法恢复。它是唯一会销毁整个账号数据的工具，因此 agent 必须显式点名对应 profile。只能打开 `http`、`https` 和 `about:blank`；`file://` 和 `about:config` 被阻止。
 
 ## Chrome engine
 
