@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>数美点选 demo · FoxProfile</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Cpath fill='%23D9481A' d='M256 190H200L104 64 82 262 256 456Z'/%3E%3Cpath fill='%23FF6B2C' d='M256 190h56l96-126 22 198-174 194Z'/%3E%3Cpath fill='%23FFF4EC' d='M82 262l114 38 60 156ZM430 262l-114 38-60 156Z'/%3E%3C/svg%3E">
+<style>
+  :root {
+    --paper: #f6f6f2; --card: #ffffff; --sunk: #edefe8; --ink: #1c211f;
+    --ink-2: #4d5753; --ink-3: #77817c; --rule: #dfe3db; --act: #c2510f;
+    --ok: #1f7a50; --bad: #b42330; --wait: #8a5a00;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --paper: #171a19; --card: #1f2422; --sunk: #262c29; --ink: #e8ece9;
+      --ink-2: #b3bdb8; --ink-3: #8b968f; --rule: #333b37; --act: #f08a4b;
+      --ok: #6cd7a2; --bad: #f07a86; --wait: #e4bb71;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--paper); color: var(--ink);
+    font: 15px/1.65 system-ui, -apple-system, "Segoe UI", "Noto Sans SC", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  main { max-width: 780px; margin: 0 auto; padding: 40px 20px 72px; }
+  .crumb { margin: 0 0 18px; font-size: 13px; color: var(--ink-3); }
+  .crumb a { color: var(--ink-2); text-decoration: none; border-bottom: 1px solid var(--rule); }
+  .crumb a:hover { color: var(--act); border-color: currentColor; }
+  h1 { margin: 0 0 8px; font-size: 27px; letter-spacing: -.02em; line-height: 1.25; }
+  .lead { margin: 0 0 24px; color: var(--ink-2); }
+  section {
+    margin: 16px 0; padding: 18px 20px; border: 1px solid var(--rule);
+    border-radius: 12px; background: var(--card);
+  }
+  section h2 { margin: 0 0 10px; font-size: 16px; }
+  section p { margin: 8px 0; color: var(--ink-2); font-size: 13.5px; }
+  ul { margin: 8px 0; padding-left: 20px; color: var(--ink-2); font-size: 13.5px; }
+  li { margin: 5px 0; }
+  code { font: 12.5px ui-monospace, SFMono-Regular, Consolas, monospace; background: var(--sunk); padding: 1px 5px; border-radius: 5px; }
+  pre {
+    margin: 8px 0 0; padding: 13px 15px; border-radius: 8px; background: #14211d;
+    color: #dfeae5; font: 12px/1.65 ui-monospace, SFMono-Regular, Consolas, monospace;
+    white-space: pre-wrap; word-break: break-word; overflow: auto;
+  }
+  .actions { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-top: 14px; }
+  button {
+    height: 36px; padding: 0 16px; border-radius: 8px; border: 1px solid var(--act);
+    background: var(--act); color: #fff; font: 600 13.5px system-ui, sans-serif; cursor: pointer;
+  }
+  button.ghost { background: transparent; color: var(--act); }
+  button:disabled { opacity: .55; cursor: progress; }
+  .status {
+    display: flex; gap: 9px; align-items: baseline; margin: 14px 0 0; padding: 10px 12px;
+    border-radius: 8px; background: var(--sunk); font-size: 13.5px; color: var(--ink-2);
+  }
+  .status::before { content: "•"; font-weight: 700; color: var(--ink-3); }
+  .status.ok { background: color-mix(in srgb, var(--ok) 12%, transparent); color: var(--ok); }
+  .status.ok::before { color: var(--ok); }
+  .status.err { background: color-mix(in srgb, var(--bad) 12%, transparent); color: var(--bad); }
+  .status.err::before { color: var(--bad); }
+  .status.busy { background: color-mix(in srgb, var(--wait) 12%, transparent); color: var(--wait); }
+  .status.busy::before { color: var(--wait); }
+  .detail { margin: 8px 0 0; font: 12px/1.6 ui-monospace, SFMono-Regular, Consolas, monospace; color: var(--ink-3); word-break: break-all; }
+
+  /* ---- 数美 spatial_select 的 DOM：类名/题型必须和 solvers/shumei.py 一致 ---- */
+  .shumei_captcha_wrapper {
+    width: 332px; max-width: 100%; padding: 10px; border-radius: 10px;
+    background: var(--sunk); border: 1px solid var(--rule);
+  }
+  .shumei_captcha_slide_wrapper { display: block; }
+  .shumei_captcha_slide_tips {
+    margin: 0 0 8px; font-size: 13.5px; font-weight: 600; color: var(--ink);
+  }
+  /* 题图按解码尺寸原样显示（300×150）：solver 的点击坐标就是图像像素。 */
+  .shumei_captcha_loaded_img_bg {
+    display: block; width: 300px; height: 150px; max-width: 100%;
+    border-radius: 6px; cursor: crosshair; background: #969696;
+  }
+  .shumei_captcha_slide_wrapper.select_success .shumei_captcha_slide_tips { color: var(--ok); }
+  .shumei_captcha_slide_wrapper.select_success .shumei_captcha_loaded_img_bg {
+    box-shadow: 0 0 0 2px var(--ok);
+  }
+  .shumei-actions { display: flex; gap: 10px; margin-top: 10px; }
+  .note {
+    margin: 18px 0 0; padding: 12px 15px; border: 1px solid var(--rule);
+    border-left: 3px solid var(--wait); border-radius: 8px; background: var(--card);
+    font-size: 13px; color: var(--ink-2);
+  }
+</style>
+</head>
+<body>
+<main>
+  <p class="crumb"><a href="/demos">← 全部 demo</a> · <a href="/guide#captcha">验证码文档</a></p>
+  <h1>数美（自建 spatial_select 点选 demo）</h1>
+  <p class="lead">后端用 Pillow 画 300×150 的灰底图，上面 6 个实心色块；提示语指定一种颜色，目标色里<strong>面积最小</strong>的那块是答案。页面仿 <code>mode-spatial_select</code> 的弹窗 DOM，点击后把坐标交给服务端校验，点中目标色块的 bbox 就通过。</p>
+
+  <section>
+    <h2>现场验证</h2>
+    <div class="shumei_captcha_wrapper mode-spatial_select" id="shumei-widget">
+      <div class="shumei_captcha_slide_wrapper" id="sm-panel">
+        <div class="shumei_captcha_slide_tips" id="sm-tips">加载中…</div>
+        <img class="shumei_captcha_loaded_img_bg" id="sm-image" alt="点选验证图" width="300" height="150">
+      </div>
+      <div class="shumei-actions">
+        <button id="sm-refresh" type="button">换一张</button>
+      </div>
+    </div>
+    <p id="status" class="status">等待挑战…</p>
+    <p id="detail" class="detail">token: —</p>
+  </section>
+
+  <section>
+    <h2>验证什么</h2>
+    <ul>
+      <li>发现：页面上恰好一个 <code>.shumei_captcha_wrapper</code>，<code>class</code> 含 <code>mode-spatial_select</code>；检测层应识别为 <code>shumei</code>。</li>
+      <li>取图：求解器截图 <code>.shumei_captcha_loaded_img_bg</code>（300×150，CSS 尺寸 = 解码尺寸，无需缩放）。</li>
+      <li>分析：提示语只含一个颜色组、且带「最小」；<code>analyze_click_captcha</code> 取该颜色里面积最小的连通块，点它的 bbox 中心。</li>
+      <li>成功判据：同一个 root 里 <code>.shumei_captcha_slide_wrapper</code> 带上 <code>select_success</code>，且 id 不变。</li>
+      <li>重试：被拒后页面自动换一张（<code>img.src</code> 变化），求解器观察到 src 变化会重新取图——与真实 SDK 换图路径一致。</li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>怎么用</h2>
+    <p>直接打开页面点目标色块，或让挑战层自动驱动：</p>
+    <pre>browser_navigate(profile="demo", url="http://127.0.0.1:8000/demos/shumei", handle_challenge=true)
+# 期望 challenge.type == "shumei"，resolution == "ok"
+
+curl -s http://127.0.0.1:8000/demos/shumei/challenge
+# {"token":"...","prompt":"请点击图中红色的最小色块","image":"data:image/png;base64,...",...}
+
+curl -s -X POST http://127.0.0.1:8000/demos/shumei/verify \
+  -H 'Content-Type: application/json' -d '{"token":"...","x":123.0,"y":45.0}'</pre>
+  </section>
+
+  <section>
+    <h2>限制</h2>
+    <ul>
+      <li>只做 <code>mode-spatial_select</code> 的「单一颜色 + 最小面积」：slide / select / icon_select / seq_select 都不支持。</li>
+      <li>色块是程序画的实心椭圆，没有真实站点的背景、干扰纹理与行为风控；提示语只有「最小」，没有「最大 / 按顺序点 N 个」。</li>
+      <li>挑战在主文档里，不支持 iframe；挑战 300 秒过期、重启即丢。</li>
+    </ul>
+  </section>
+
+  <div class="note">注意：这是可复现的 driver demo，只证明「发现 → 截图 → 颜色连通域 → 点击 → 判据」这条链路，不是数美官方协议实现。</div>
+</main>
+
+<script>
+"use strict";
+const widget = document.getElementById("shumei-widget");
+const panel = document.getElementById("sm-panel");
+const tips = document.getElementById("sm-tips");
+const image = document.getElementById("sm-image");
+const refresh = document.getElementById("sm-refresh");
+const statusEl = document.getElementById("status");
+const detailEl = document.getElementById("detail");
+
+let token = "";
+let solved = false;
+
+function setStatus(kind, text) {
+  statusEl.className = "status" + (kind ? " " + kind : "");
+  statusEl.textContent = text;
+}
+
+async function loadChallenge() {
+  solved = false;
+  panel.classList.remove("select_success");
+  setStatus("busy", "正在取挑战…");
+  try {
+    const res = await fetch("/demos/shumei/challenge", { cache: "no-store" });
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    const data = await res.json();
+    token = data.token;
+    tips.textContent = data.prompt;
+    // 换新图时 src 一定变化：求解器靠它判断"被拒后换了题"。
+    image.src = data.image;
+    detailEl.textContent = "token: " + token + " · " + data.width + "×" + data.height;
+    setStatus("", "按提示点击目标色块");
+  } catch (error) {
+    setStatus("err", "取挑战失败：" + (error && error.message ? error.message : error));
+  }
+}
+
+image.addEventListener("click", async (event) => {
+  if (!token || solved) return;
+  // CSS 尺寸 = 解码尺寸，正常缩放因子为 1；仍按比例换算，防止样式被改动。
+  const rect = image.getBoundingClientRect();
+  const scaleX = image.naturalWidth ? image.naturalWidth / rect.width : 1;
+  const scaleY = image.naturalHeight ? image.naturalHeight / rect.height : 1;
+  const x = (event.clientX - rect.left) * scaleX;
+  const y = (event.clientY - rect.top) * scaleY;
+  setStatus("busy", "提交服务端校验…");
+  try {
+    const res = await fetch("/demos/shumei/verify", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token: token, x: x, y: y }),
+    });
+    if (res.ok) {
+      solved = true;
+      panel.classList.add("select_success");
+      setStatus("ok", "服务端校验通过（ok: true），点击 (" + x.toFixed(1) + ", " + y.toFixed(1) + ")");
+      return;
+    }
+    const payload = await res.json().catch(() => ({}));
+    throw new Error(payload.detail || "HTTP " + res.status);
+  } catch (error) {
+    setStatus("err", "校验失败：" + (error && error.message ? error.message : error) + "，已换一张");
+    // 与真实 SDK 一样：被拒就换题图，求解器的结果窗口会观察到 src 变化并重新取图。
+    loadChallenge().catch(() => {});
+  }
+});
+
+refresh.addEventListener("click", () => {
+  loadChallenge().catch(() => {});
+});
+
+loadChallenge().catch(() => {});
+</script>
+</body>
+</html>

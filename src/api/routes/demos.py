@@ -7,8 +7,9 @@
 与其它 ``/api/v1`` 路由不同，这条 router **不挂 token 依赖**：它和 ``/guide``
 一样只是测试页，不读写任何 profile 数据。挑战状态只存在进程内存里，重启即丢。
 
-本批实现 ALTCHA 与 Friendly 两组；GeeTest 与数美的路由预留在文件末尾的注释里，
-由下一批补齐。
+四组 demo：ALTCHA / Friendly（协议型）、GeeTest 滑块 / 数美点选（图像型）。图像
+由 Pillow 现场生成，选择器与成功判据一律照抄 ``src/services/challenge/solvers/``，
+所以页面上跑通就等于对应的求解器能解。
 """
 
 from __future__ import annotations
@@ -16,16 +17,20 @@ from __future__ import annotations
 import base64
 import binascii
 import hashlib
+import io
 import json
+import math
 import pathlib
+import random
 import secrets
 import threading
 import time
 from dataclasses import dataclass
 from typing import Any
 
-from fastapi import APIRouter, HTTPException
-from fastapi.responses import FileResponse
+from fastapi import APIRouter, HTTPException, Query
+from fastapi.responses import FileResponse, JSONResponse, Response
+from PIL import Image, ImageChops, ImageDraw
 from pydantic import BaseModel, Field
 
 router = APIRouter(prefix="/demos", tags=["demos"])
@@ -238,6 +243,242 @@ def friendly_verify(body: FriendlyVerifyRequest) -> dict[str, bool]:
 
 
 # --------------------------------------------------------------------------- #
+# GeeTest（v4 滑块形态）
+# --------------------------------------------------------------------------- #
+#
+# 页面把下面这些数字写死在同一份 HTML 里，两侧必须保持一致：
+#   背景 340×212、拼图块 60×60、块起点 x=10、轨道 320、手柄 40。
+# 求解器算拖动距离用 ``(轨道宽-手柄宽)/(背景宽-块宽)``，这里
+# ``(320-40)/(340-60) = 1``，所以"缺口位移"与"手柄位移"一一对应，页面让块
+# 1:1 跟随手柄即可。
+
+GEETEST_WIDTH = 340
+GEETEST_HEIGHT = 212
+GEETEST_PIECE_SIZE = 60
+GEETEST_PIECE_START_X = 10
+GEETEST_TRACK_WIDTH = 320
+GEETEST_HANDLE_WIDTH = 40
+GEETEST_TOLERANCE_PX = 5.0
+
+# 缺口中心最暗、向两侧迅速回升到 0.8 倍：``find_geetest_notch`` 按列均值取最暗列，
+# 只有中心明确更低，返回的坐标才等于缺口左侧；凹坑太浅会被噪点带偏。
+_GEETEST_NOTCH_CENTER_GAIN = 0.5
+_GEETEST_NOTCH_EDGE_GAIN = 0.8
+_GEETEST_NOTCH_SIGMA_PX = 5.0
+
+
+def _png_bytes(image: Image.Image) -> bytes:
+    """把 PIL 图像编码成 PNG 字节（挑战状态里存的就是它）。"""
+    buffer = io.BytesIO()
+    image.save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
+def _geetest_texture(rng: random.Random) -> Image.Image:
+    """340×212 纹理：纵向随机渐变 + 每像素高斯噪点。
+
+    渐变刻意只走纵向：``find_geetest_notch`` 按列取亮度均值，横向渐变会把"最暗
+    列"从缺口中心系统性拉偏；噪点提供足够的纹理方差，让 NCC 有唯一峰。
+    """
+    strips: list[Image.Image] = []
+    for _ in range(3):
+        base = rng.randint(60, 140)
+        span = rng.randint(30, 70)
+        strip = Image.new("L", (1, GEETEST_HEIGHT))
+        pixels = strip.load()
+        for y in range(GEETEST_HEIGHT):
+            value = round(base + span * y / (GEETEST_HEIGHT - 1))
+            pixels[0, y] = min(255, max(0, value))
+        strips.append(strip.resize((GEETEST_WIDTH, GEETEST_HEIGHT), Image.Resampling.NEAREST))
+    gradient = Image.merge("RGB", strips)
+    # effect_noise 是 C 实现（均值 128、给定标准差），比逐像素 Python 循环快两个量级。
+    noise = Image.effect_noise((GEETEST_WIDTH, GEETEST_HEIGHT), 30).convert("RGB")
+    return ImageChops.add(gradient, noise, scale=1.0, offset=-128)
+
+
+def _darken_notch(image: Image.Image, left: int, top: int) -> None:
+    """把缺口区域按列压暗：中心最深、边缘回升，模拟滑块题目的凹槽。"""
+    pixels = image.load()
+    center = left + GEETEST_PIECE_SIZE / 2
+    for x in range(left, left + GEETEST_PIECE_SIZE):
+        distance = (x + 0.5 - center) / _GEETEST_NOTCH_SIGMA_PX
+        gain = _GEETEST_NOTCH_CENTER_GAIN + (
+            _GEETEST_NOTCH_EDGE_GAIN - _GEETEST_NOTCH_CENTER_GAIN
+        ) * (1.0 - math.exp(-distance * distance))
+        for y in range(top, top + GEETEST_PIECE_SIZE):
+            red, green, blue = pixels[x, y]
+            pixels[x, y] = (round(red * gain), round(green * gain), round(blue * gain))
+
+
+def _build_geetest(rng: random.Random) -> dict[str, Any]:
+    """生成一张滑块题：背景（带压暗缺口）+ 从缺口处切下的拼图块（带 alpha）。
+
+    拼图块取**未压暗**的原始纹理，所以 NCC 匹配的峰值就在缺口处；压暗只是给
+    ``find_geetest_notch`` 的截图兜底提供"最暗列"。
+    """
+    texture = _geetest_texture(rng)
+    notch_x = rng.randint(80, GEETEST_WIDTH - GEETEST_PIECE_SIZE - 40)
+    notch_y = rng.randint(40, GEETEST_HEIGHT - GEETEST_PIECE_SIZE - 40)
+    piece = texture.crop(
+        (notch_x, notch_y, notch_x + GEETEST_PIECE_SIZE, notch_y + GEETEST_PIECE_SIZE)
+    ).convert("RGBA")
+    background = texture.copy()
+    _darken_notch(background, notch_x, notch_y)
+    return {
+        "bg": _png_bytes(background),
+        "piece": _png_bytes(piece),
+        # 拼图块相对背景的纵向偏移（solver 的 ``top``），页面用它定位块。
+        "top": notch_y,
+        "notch_x": notch_x,
+        # 期望的手柄位移：块从 x=10 出发，落到缺口左侧。
+        "answer": float(notch_x - GEETEST_PIECE_START_X),
+    }
+
+
+class GeetestVerifyRequest(BaseModel):
+    token: str = Field(min_length=1, max_length=_MAX_TOKEN_CHARS)
+    # 页面松手时上报的拼图块位移（CSS px）。
+    x: float
+
+
+@router.post("/geetest/challenge")
+def geetest_challenge() -> dict[str, Any]:
+    """签发一道滑块题；图片走 ``/geetest/assets`` 按 token 取。"""
+    data = _build_geetest(random.Random())
+    token = _store("geetest", data)
+    return {"token": token, "top": data["top"]}
+
+
+@router.get("/geetest/assets", include_in_schema=False)
+def geetest_assets(
+    token: str = Query(min_length=1, max_length=_MAX_TOKEN_CHARS),
+    kind: str = Query(min_length=1, max_length=16),
+) -> Response:
+    """返回挑战图：``kind=bg`` 是背景，``kind=piece`` 是带 alpha 的拼图块。"""
+    data = _take(token, "geetest")
+    if kind not in ("bg", "piece"):
+        raise HTTPException(status_code=400, detail="kind 只能是 bg 或 piece")
+    return Response(
+        content=data[kind],
+        media_type="image/png",
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@router.post("/geetest/verify")
+def geetest_verify(body: GeetestVerifyRequest) -> dict[str, bool]:
+    """位移与签发时的缺口位置相差 ≤5px 才算通过。"""
+    expected = _take(body.token, "geetest")
+    if not math.isfinite(body.x):
+        raise HTTPException(status_code=400, detail="x 必须是有限数值")
+    if abs(body.x - float(expected["answer"])) > GEETEST_TOLERANCE_PX:
+        raise HTTPException(
+            status_code=400,
+            detail=f"滑块位置偏差超过 {GEETEST_TOLERANCE_PX:g}px，请重试",
+        )
+    return {"ok": True}
+
+
+# --------------------------------------------------------------------------- #
+# 数美（mode-spatial_select 点选）
+# --------------------------------------------------------------------------- #
+#
+# 提示语只允许命中一个颜色组、且必须含"最小"：这是
+# ``shumei_image.analyze_click_captcha`` 的硬条件。四个中心色对应它的四个色相
+# 窗口；橙归黄、紫归蓝，所以这里只用四个中心色，避免提示语撞上两组。
+
+SHUMEI_WIDTH = 300
+SHUMEI_HEIGHT = 150
+SHUMEI_BACKGROUND = (150, 150, 150)
+SHUMEI_COLORS: dict[str, tuple[int, int, int]] = {
+    "红": (200, 40, 40),
+    "黄": (235, 200, 45),
+    "绿": (40, 170, 70),
+    "蓝": (50, 80, 220),
+}
+
+# 3×2 的格子：每块色块在各自格子内抖动，天然不重叠，也不会被 5×5 闭运算粘连。
+_SHUMEI_CELLS: tuple[tuple[int, int], ...] = tuple(
+    (column * 100, row * 75) for row in range(2) for column in range(3)
+)
+
+
+def _build_shumei(rng: random.Random) -> dict[str, Any]:
+    """生成 300×150 点选题：6 个实心椭圆，目标色里面积最小的那个是答案。
+
+    目标色有两个块（小 18-22px、大 30-34px），其余颜色各一块 24-30px；所以目标
+    色组的"最小块"唯一，且明显小于同组的大块。提示语写成"图中{颜色}色的最小
+    色块"——只命中一个颜色组、且含"最小"。
+    """
+    target = rng.choice(list(SHUMEI_COLORS))
+    others = [name for name in SHUMEI_COLORS if name != target]
+    # 第三项标记"这是答案块"：计划会被打乱，不能靠"第一个目标色"来认。
+    plan: list[tuple[str, int, bool]] = [
+        (target, rng.randint(18, 22), True),
+        (target, rng.randint(30, 34), False),
+    ]
+    plan.extend((name, rng.randint(24, 30), False) for name in others)
+    plan.append((rng.choice(others), rng.randint(24, 30), False))
+    rng.shuffle(plan)
+
+    cells = list(_SHUMEI_CELLS)
+    rng.shuffle(cells)
+    image = Image.new("RGB", (SHUMEI_WIDTH, SHUMEI_HEIGHT), SHUMEI_BACKGROUND)
+    draw = ImageDraw.Draw(image)
+    target_box: tuple[int, int, int, int] | None = None
+    for (name, side, is_target), (cell_x, cell_y) in zip(plan, cells, strict=True):
+        left = cell_x + rng.randint(6, 100 - side - 6)
+        top = cell_y + rng.randint(6, 75 - side - 6)
+        box = (left, top, left + side, top + side)
+        draw.ellipse(box, fill=SHUMEI_COLORS[name])
+        if is_target:
+            target_box = box
+    if target_box is None:  # pragma: no cover - 计划里必有一个小目标块
+        raise RuntimeError("数美 demo 没有生成目标色块")
+    return {
+        "png": _png_bytes(image),
+        "prompt": f"请点击图中{target}色的最小色块",
+        "target": target,
+        "box": target_box,
+    }
+
+
+class ShumeiVerifyRequest(BaseModel):
+    token: str = Field(min_length=1, max_length=_MAX_TOKEN_CHARS)
+    # 页面按图像像素（CSS 尺寸 = 自然尺寸）上报的点击坐标。
+    x: float
+    y: float
+
+
+@router.get("/shumei/challenge", include_in_schema=False)
+def shumei_challenge() -> JSONResponse:
+    """签发一道点选题；图片以 data URI 返回，页面直接写进 ``<img>``。"""
+    data = _build_shumei(random.Random())
+    token = _store("shumei", data)
+    encoded = base64.b64encode(data["png"]).decode("ascii")
+    payload = {
+        "token": token,
+        "prompt": data["prompt"],
+        "image": f"data:image/png;base64,{encoded}",
+        "width": SHUMEI_WIDTH,
+        "height": SHUMEI_HEIGHT,
+    }
+    return JSONResponse(payload, headers={"Cache-Control": "no-store"})
+
+
+@router.post("/shumei/verify")
+def shumei_verify(body: ShumeiVerifyRequest) -> dict[str, bool]:
+    """点击落在目标色块的 bbox 内才算通过。"""
+    expected = _take(body.token, "shumei")
+    if not (math.isfinite(body.x) and math.isfinite(body.y)):
+        raise HTTPException(status_code=400, detail="坐标必须是有限数值")
+    left, top, right, bottom = expected["box"]
+    if left <= body.x <= right and top <= body.y <= bottom:
+        return {"ok": True}
+    raise HTTPException(status_code=400, detail="点击位置不在目标色块内，请重试")
+
+
+# --------------------------------------------------------------------------- #
 # 静态页
 # --------------------------------------------------------------------------- #
 
@@ -257,15 +498,11 @@ def friendly_page() -> FileResponse:
     return _page("friendly.html")
 
 
-# 下一批（GeeTest / 数美）在这里追加，不要改 token 存储的复用方式：
-#
-#   GET  /demos/geetest          -> _page("geetest.html")
-#   GET  /demos/geetest/assets   -> 返回 1x1 PNG 或缺口图（FileResponse）
-#   POST /demos/geetest/verify   -> _take(body.token, "geetest")
-#   GET  /demos/shumei           -> _page("shumei.html")
-#   GET  /demos/shumei/challenge -> _store("shumei", {...}) + 返回图片（base64/PNG）
-#   POST /demos/shumei/verify    -> _take(body.token, "shumei")
-#
-# 复用方式：`_store(kind, data)` 发 token，`_take(token, kind)` 取回期望数据；
-# 过期/未知/类型不符都会抛 404，校验失败用 HTTPException(400, detail=...)。
-# 页面标记必须出现在静态 HTML 里，detect.py 才能命中（不会执行 JS）。
+@router.get("/geetest", include_in_schema=False)
+def geetest_page() -> FileResponse:
+    return _page("geetest.html")
+
+
+@router.get("/shumei", include_in_schema=False)
+def shumei_page() -> FileResponse:
+    return _page("shumei.html")

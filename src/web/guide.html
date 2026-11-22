@@ -410,11 +410,11 @@ with sync_playwright() as p:
       <div class="table-wrap"><table>
         <thead><tr><th>入口</th><th>验证什么</th><th>诚实的限制</th></tr></thead>
         <tbody>
-          <tr><td><a href="/demos"><code class="inline">/demos</code></a></td><td>四个 demo 的索引：每个都写明验证目标、用法与限制</td><td>只是导航页；下一批完成前，GeeTest 与数美标为「待建」</td></tr>
+          <tr><td><a href="/demos"><code class="inline">/demos</code></a></td><td>四个 demo 的索引：每个都写明验证目标、用法与限制</td><td>只是导航页；四个 demo 均已可用</td></tr>
           <tr><td><a href="/demos/altcha"><code class="inline">/demos/altcha</code></a></td><td>检测 <code class="inline">altcha-widget</code>；求解器调 <code class="inline">verify()</code>，靠 <code class="inline">state</code> 或 <code class="inline">input[name^=altcha]</code> 判通过</td><td><b>只有 v1 SHA-256</b> + 前缀难度；没有 v2 的 Argon2 / SCRYPT 参数面；WebCrypto 需要 localhost 或 https</td></tr>
           <tr><td><a href="/demos/friendly"><code class="inline">/demos/friendly</code></a></td><td><code class="inline">.frc-captcha</code> + <code class="inline">frcWidget.start()</code> 与 legacy <code class="inline">.frc-button</code> 两条入口；token 落 <code class="inline">frc-captcha-response</code></td><td><b>只验 driver 路径</b>（发现 widget、触发、等 token），是简化协议，不是官方 Friendly 协议；真协议需要原生库 <code class="inline">libpowsolve</code> 与 provider frame</td></tr>
-          <tr><td><code class="inline">/demos/geetest</code>（即将提供）</td><td>v4 滑块的 widget、缺口与 <code class="inline">verified</code> 判据</td><td><b>只有 v4 滑块形态</b>；点选 / 无感模式与 iframe 内都不支持</td></tr>
-          <tr><td><code class="inline">/demos/shumei</code>（即将提供）</td><td>点选弹窗与 <code class="inline">verified</code> 判据</td><td><b>只有 <code class="inline">mode-spatial_select</code></b>（单一颜色、取最小面积）；其它题型与 iframe 内都不支持</td></tr>
+          <tr><td><a href="/demos/geetest"><code class="inline">/demos/geetest</code></a></td><td>v4 滑块的 <code class="inline">.geetest_bg</code> / <code class="inline">.geetest_slice_bg</code> 两张程序生成的图、NCC 找缺口、拖动手柄，成功态 <code class="inline">.geetest_captcha.geetest_lock_success</code></td><td><b>只有 v4 滑块形态</b>；点选 / 无感 / adaptive 模式与 iframe 内都不支持；没有官方 SDK 的加密参数与回调</td></tr>
+          <tr><td><a href="/demos/shumei"><code class="inline">/demos/shumei</code></a></td><td><code class="inline">mode-spatial_select</code> 点选：6 个色块 + 「点击{颜色}的最小色块」，成功态是同一 root 上的 <code class="inline">.select_success</code></td><td><b>只有 <code class="inline">mode-spatial_select</code></b>（单一颜色、取最小面积）；slide / select / icon_select / seq_select 与 iframe 内都不支持</td></tr>
         </tbody>
       </table></div>
       <p><b>用法</b>：用 <code class="inline">handle_challenge=true</code> 打开对应 demo，看返回的 <code class="inline">challenge.type</code> 与 <code class="inline">challenge.resolution</code>。普通页面的 <code class="inline">handle_challenge=false</code> 不会介入。</p>
@@ -425,15 +425,21 @@ browser_navigate(profile="demo", url="http://127.0.0.1:8000/demos/friendly", han
 # → challenge.type == "friendly-captcha"，resolution 应为 "ok"
 
 browser_navigate(profile="demo", url="http://127.0.0.1:8000/demos/friendly?mode=legacy", handle_challenge=true)
-# → 没有 frcWidget，求解器改点 .frc-button，resolution 同样应为 "ok"</pre>
+# → 没有 frcWidget，求解器改点 .frc-button，resolution 同样应为 "ok"
+
+browser_navigate(profile="demo", url="http://127.0.0.1:8000/demos/geetest", handle_challenge=true)
+# → GeeTest 没有独立类型：challenge.type == "none"，靠 embedded 通道，resolution 应为 "ok"
+
+browser_navigate(profile="demo", url="http://127.0.0.1:8000/demos/shumei", handle_challenge=true)
+# → challenge.type == "shumei"，resolution 应为 "ok"</pre>
       <div class="kv">
         <b>索引</b><span><code class="inline">/demos</code>（四个 demo、状态与限制）</span>
         <b>ALTCHA</b><span><code class="inline">/demos/altcha</code> · <code class="inline">POST /demos/altcha/challenge</code> · <code class="inline">POST /demos/altcha/verify</code></span>
         <b>Friendly</b><span><code class="inline">/demos/friendly</code> · <code class="inline">POST /demos/friendly/challenge</code> · <code class="inline">POST /demos/friendly/verify</code></span>
-        <b>GeeTest</b><span><code class="inline">/demos/geetest</code>（即将提供）</span>
-        <b>数美</b><span><code class="inline">/demos/shumei</code>（即将提供）</span>
+        <b>GeeTest</b><span><code class="inline">/demos/geetest</code> · <code class="inline">POST /demos/geetest/challenge</code> · <code class="inline">GET /demos/geetest/assets</code> · <code class="inline">POST /demos/geetest/verify</code></span>
+        <b>数美</b><span><code class="inline">/demos/shumei</code> · <code class="inline">GET /demos/shumei/challenge</code> · <code class="inline">POST /demos/shumei/verify</code></span>
       </div>
-      <div class="note"><span class="mark">诚实说明</span><span>这些 demo 只证明「检测 + driver + 判据」这条链路，不代表官方协议实现。Friendly 页面用的是简化 PoW，只验证发现 widget、触发与等 token；真协议需要原生库 <code class="inline">libpowsolve</code> 与 provider frame。挑战状态只存在进程内存里，300 秒过期、重启即丢，多 worker 部署时要保证 challenge 与 verify 命中同一进程。</span></div>
+      <div class="note"><span class="mark">诚实说明</span><span>这些 demo 只证明「检测 + driver + 判据」这条链路，不代表官方协议实现。Friendly 页面用的是简化 PoW，只验证发现 widget、触发与等 token；真协议需要原生库 <code class="inline">libpowsolve</code> 与 provider frame。GeeTest 与数美的图片由 Pillow 程序生成（纹理 / 色块），没有真实站点的背景与风控，只覆盖 v4 滑块与 <code class="inline">mode-spatial_select</code> 两种形态。挑战状态只存在进程内存里，300 秒过期、重启即丢，多 worker 部署时要保证 challenge 与 verify 命中同一进程。</span></div>
 
       <h2>另一条通道：profile 的 captcha 开关（playwright-captcha）</h2>
       <p>profile 打开 <code class="inline">captcha</code> 后，浏览器启动会注入 playwright-captcha 插件，并提供 <code class="inline">browser_detect_captcha</code> / <code class="inline">browser_solve_captcha</code>（REST 对应 <code class="inline">/page/detect-captcha</code>、<code class="inline">/page/solve-captcha</code>）。这是与内置挑战层<b>并列</b>的另一条通道：</p>

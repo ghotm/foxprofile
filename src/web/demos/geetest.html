@@ -1,0 +1,291 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>GeeTest 滑块 demo · FoxProfile</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Cpath fill='%23D9481A' d='M256 190H200L104 64 82 262 256 456Z'/%3E%3Cpath fill='%23FF6B2C' d='M256 190h56l96-126 22 198-174 194Z'/%3E%3Cpath fill='%23FFF4EC' d='M82 262l114 38 60 156ZM430 262l-114 38-60 156Z'/%3E%3C/svg%3E">
+<style>
+  :root {
+    --paper: #f6f6f2; --card: #ffffff; --sunk: #edefe8; --ink: #1c211f;
+    --ink-2: #4d5753; --ink-3: #77817c; --rule: #dfe3db; --act: #c2510f;
+    --ok: #1f7a50; --bad: #b42330; --wait: #8a5a00;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --paper: #171a19; --card: #1f2422; --sunk: #262c29; --ink: #e8ece9;
+      --ink-2: #b3bdb8; --ink-3: #8b968f; --rule: #333b37; --act: #f08a4b;
+      --ok: #6cd7a2; --bad: #f07a86; --wait: #e4bb71;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--paper); color: var(--ink);
+    font: 15px/1.65 system-ui, -apple-system, "Segoe UI", "Noto Sans SC", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  main { max-width: 780px; margin: 0 auto; padding: 40px 20px 72px; }
+  .crumb { margin: 0 0 18px; font-size: 13px; color: var(--ink-3); }
+  .crumb a { color: var(--ink-2); text-decoration: none; border-bottom: 1px solid var(--rule); }
+  .crumb a:hover { color: var(--act); border-color: currentColor; }
+  h1 { margin: 0 0 8px; font-size: 27px; letter-spacing: -.02em; line-height: 1.25; }
+  .lead { margin: 0 0 24px; color: var(--ink-2); }
+  section {
+    margin: 16px 0; padding: 18px 20px; border: 1px solid var(--rule);
+    border-radius: 12px; background: var(--card);
+  }
+  section h2 { margin: 0 0 10px; font-size: 16px; }
+  section p { margin: 8px 0; color: var(--ink-2); font-size: 13.5px; }
+  ul { margin: 8px 0; padding-left: 20px; color: var(--ink-2); font-size: 13.5px; }
+  li { margin: 5px 0; }
+  code { font: 12.5px ui-monospace, SFMono-Regular, Consolas, monospace; background: var(--sunk); padding: 1px 5px; border-radius: 5px; }
+  pre {
+    margin: 8px 0 0; padding: 13px 15px; border-radius: 8px; background: #14211d;
+    color: #dfeae5; font: 12px/1.65 ui-monospace, SFMono-Regular, Consolas, monospace;
+    white-space: pre-wrap; word-break: break-word; overflow: auto;
+  }
+  .actions { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-top: 14px; }
+  button {
+    height: 36px; padding: 0 16px; border-radius: 8px; border: 1px solid var(--act);
+    background: var(--act); color: #fff; font: 600 13.5px system-ui, sans-serif; cursor: pointer;
+  }
+  button.ghost { background: transparent; color: var(--act); }
+  button:disabled { opacity: .55; cursor: progress; }
+  .status {
+    display: flex; gap: 9px; align-items: baseline; margin: 14px 0 0; padding: 10px 12px;
+    border-radius: 8px; background: var(--sunk); font-size: 13.5px; color: var(--ink-2);
+  }
+  .status::before { content: "•"; font-weight: 700; color: var(--ink-3); }
+  .status.ok { background: color-mix(in srgb, var(--ok) 12%, transparent); color: var(--ok); }
+  .status.ok::before { color: var(--ok); }
+  .status.err { background: color-mix(in srgb, var(--bad) 12%, transparent); color: var(--bad); }
+  .status.err::before { color: var(--bad); }
+  .status.busy { background: color-mix(in srgb, var(--wait) 12%, transparent); color: var(--wait); }
+  .status.busy::before { color: var(--wait); }
+  .detail { margin: 8px 0 0; font: 12px/1.6 ui-monospace, SFMono-Regular, Consolas, monospace; color: var(--ink-3); word-break: break-all; }
+
+  /* ---- GeeTest v4 滑块的 DOM：类名必须和 solvers/geetest.py 的选择器一致 ---- */
+  .geetest_captcha {
+    width: 340px; max-width: 100%; padding: 0; border-radius: 10px;
+    background: var(--sunk); border: 1px solid var(--rule); overflow: hidden;
+  }
+  .geetest_window { position: relative; width: 340px; height: 212px; overflow: hidden; }
+  /* 背景图按 CSS 像素原尺寸显示（340×212），不要让浏览器缩放：
+     solver 的 top / 缺口坐标都以 CSS px 为准。 */
+  .geetest_bg {
+    position: absolute; inset: 0; width: 340px; height: 212px;
+    background-color: #3a4340; background-repeat: no-repeat; background-size: 340px 212px;
+  }
+  /* 拼图块：同时带 geetest_slice（几何盒子）与 geetest_slice_bg（取图探针）。 */
+  .geetest_slice {
+    position: absolute; width: 60px; height: 60px; left: 10px; top: 40px;
+    background-repeat: no-repeat; background-size: 60px 60px;
+    filter: drop-shadow(0 0 2px rgba(0, 0, 0, .45));
+  }
+  .geetest_slider {
+    position: relative; width: 320px; height: 40px; margin: 0 auto;
+    background: color-mix(in srgb, var(--ink) 9%, transparent);
+    border-radius: 0 0 9px 9px;
+  }
+  .geetest_slider .geetest_btn {
+    position: absolute; left: 0; top: 0; width: 40px; height: 40px; border-radius: 8px;
+    background: var(--card); border: 1px solid var(--rule); cursor: grab;
+    display: flex; align-items: center; justify-content: center; touch-action: none;
+  }
+  .geetest_slider .geetest_btn::before {
+    content: "›"; font-size: 22px; line-height: 1; color: var(--ink-3); transform: translateY(-1px);
+  }
+  .geetest_slider .geetest_btn:active { cursor: grabbing; }
+  .geetest_result_tips { min-height: 18px; margin: 8px 0 0; font-size: 12.5px; color: var(--bad); }
+  .geetest_refresh {
+    display: none; height: 30px; margin: 6px 0 0; padding: 0 12px; font-size: 12.5px;
+    border-radius: 7px; border: 1px solid var(--rule); background: var(--card); color: var(--ink);
+  }
+  .geetest_captcha.geetest_lock_success { border-color: var(--ok); box-shadow: 0 0 0 2px color-mix(in srgb, var(--ok) 30%, transparent); }
+  .geetest_captcha.geetest_lock_success .geetest_slider .geetest_btn { border-color: var(--ok); }
+  .note {
+    margin: 18px 0 0; padding: 12px 15px; border: 1px solid var(--rule);
+    border-left: 3px solid var(--wait); border-radius: 8px; background: var(--card);
+    font-size: 13px; color: var(--ink-2);
+  }
+</style>
+</head>
+<body>
+<main>
+  <p class="crumb"><a href="/demos">← 全部 demo</a> · <a href="/guide#captcha">验证码文档</a></p>
+  <h1>GeeTest（自建 v4 滑块 demo）</h1>
+  <p class="lead">后端用 Pillow 生成一张 340×212 背景和一个 60×60 的拼图块，并把块所在的区域压暗成缺口。页面仿 v4 滑块的 DOM：拖动滑块时块 1:1 跟随，松手后把位移交给服务端校验（误差 ≤5px 通过）。求解器的 NCC 匹配与截图找缺口两条路径都能解。</p>
+
+  <section>
+    <h2>现场验证</h2>
+    <div class="geetest_captcha" id="gt-root">
+      <div class="geetest_window">
+        <div class="geetest_bg" id="gt-bg"></div>
+        <div class="geetest_slice geetest_slice_bg" id="gt-piece"></div>
+      </div>
+      <div class="geetest_slider" id="gt-track">
+        <div class="geetest_btn" id="gt-handle"></div>
+      </div>
+      <div style="padding: 10px 12px 12px">
+        <p class="geetest_result_tips" id="gt-tips"></p>
+        <button class="geetest_refresh" id="gt-refresh" type="button">换一张</button>
+      </div>
+    </div>
+    <p id="status" class="status">等待挑战…</p>
+    <p id="detail" class="detail">token: —</p>
+  </section>
+
+  <section>
+    <h2>验证什么</h2>
+    <ul>
+      <li>发现：<code>.geetest_bg</code>（挑战图）可见，求解器不必点「验证按钮」直接进入几何就绪窗口。</li>
+      <li>取图：<code>.geetest_bg</code> / <code>.geetest_slice_bg</code> 的 <code>background-image</code> 指向 <code>/demos/geetest/assets</code>；主路径用 NCC 在背景里找拼图块纹理。</li>
+      <li>拖动：轨道 <code>.geetest_slider</code> 宽 320、手柄 <code>.geetest_btn</code> 宽 40，比例 <code>(320-40)/(340-60)=1</code>，所以求解器算出的距离就是块的位移。</li>
+      <li>成功判据：通过后根节点带上 <code>geetest_captcha geetest_lock_success</code> 且可见。</li>
+      <li>重试：失败时 <code>.geetest_result_tips</code> 出现失败文案、<code>.geetest_refresh</code> 可见，求解器会点它换新题。</li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>怎么用</h2>
+    <p>直接打开页面拖动滑块，或让挑战层自动驱动：</p>
+    <pre>browser_navigate(profile="demo", url="http://127.0.0.1:8000/demos/geetest", handle_challenge=true)
+# 期望 challenge.type == "none"（GeeTest 没有独立类型），resolution == "ok"
+
+curl -s -X POST http://127.0.0.1:8000/demos/geetest/challenge
+# {"token":"...","top":87}
+
+curl -s -o bg.png "http://127.0.0.1:8000/demos/geetest/assets?token=...&kind=bg"
+curl -s -o piece.png "http://127.0.0.1:8000/demos/geetest/assets?token=...&kind=piece"
+
+curl -s -X POST http://127.0.0.1:8000/demos/geetest/verify \
+  -H 'Content-Type: application/json' -d '{"token":"...","x":183.0}'</pre>
+  </section>
+
+  <section>
+    <h2>限制</h2>
+    <ul>
+      <li>只有 v4 滑块这一种形态：没有点选、图标点选、无感 / adaptive 模式，也没有官方 SDK 的加密参数与回调。</li>
+      <li>挑战在主文档里，不支持 iframe；块只做水平拖动，没有抖动、轨迹与风控评分。</li>
+      <li>挑战 300 秒过期、重启即丢；图片是程序生成的纹理，不是真实站点的图。</li>
+    </ul>
+  </section>
+
+  <div class="note">注意：这是可复现的 driver demo，只证明「发现 → 取图 → 拖动 → 判据」这条链路，不是 GeeTest 官方协议实现。</div>
+</main>
+
+<script>
+"use strict";
+const root = document.getElementById("gt-root");
+const bg = document.getElementById("gt-bg");
+const piece = document.getElementById("gt-piece");
+const track = document.getElementById("gt-track");
+const handle = document.getElementById("gt-handle");
+const tips = document.getElementById("gt-tips");
+const refresh = document.getElementById("gt-refresh");
+const statusEl = document.getElementById("status");
+const detailEl = document.getElementById("detail");
+
+// 与 demos.py 的常量、求解器的轨道比例保持一致。
+const PIECE_START_X = 10;
+const TRACK_MAX = 320 - 40;
+
+let token = "";
+let solved = false;
+let dragging = false;
+let dragStartX = 0;
+let dragStartLeft = 0;
+let handleLeft = 0;
+
+function setStatus(kind, text) {
+  statusEl.className = "status" + (kind ? " " + kind : "");
+  statusEl.textContent = text;
+}
+
+function setHandleLeft(left) {
+  handleLeft = Math.min(TRACK_MAX, Math.max(0, left));
+  handle.style.left = handleLeft + "px";
+  piece.style.left = PIECE_START_X + handleLeft + "px";
+}
+
+async function loadChallenge() {
+  solved = false;
+  dragging = false;
+  root.classList.remove("geetest_lock_success");
+  tips.textContent = "";
+  refresh.style.display = "none";
+  setHandleLeft(0);
+  setStatus("busy", "正在取挑战…");
+  try {
+    const res = await fetch("/demos/geetest/challenge", { method: "POST", cache: "no-store" });
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    const data = await res.json();
+    token = data.token;
+    piece.style.top = data.top + "px";
+    const base = "/demos/geetest/assets?kind=";
+    const suffix = "&token=" + encodeURIComponent(token);
+    bg.style.backgroundImage = 'url("' + base + "bg" + suffix + '")';
+    piece.style.backgroundImage = 'url("' + base + "piece" + suffix + '")';
+    detailEl.textContent = "token: " + token + " · top: " + data.top + "px";
+    setStatus("", "拖动滑块，让拼图块落进缺口");
+  } catch (error) {
+    setStatus("err", "取挑战失败：" + (error && error.message ? error.message : error));
+  }
+}
+
+async function verify(x) {
+  setStatus("busy", "提交服务端校验…");
+  try {
+    const res = await fetch("/demos/geetest/verify", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token: token, x: x }),
+    });
+    if (res.ok) {
+      solved = true;
+      root.classList.add("geetest_lock_success");
+      tips.textContent = "";
+      setStatus("ok", "服务端校验通过（ok: true），块位移 " + x.toFixed(1) + "px");
+      return;
+    }
+    const payload = await res.json().catch(() => ({}));
+    throw new Error(payload.detail || "HTTP " + res.status);
+  } catch (error) {
+    // 与真实 SDK 一样：被拒就露出失败文案 + 换一张按钮，求解器会点它。
+    tips.textContent = "验证失败，请重试（try again）";
+    refresh.style.display = "inline-block";
+    setStatus("err", "校验失败：" + (error && error.message ? error.message : error));
+  }
+}
+
+handle.addEventListener("pointerdown", (event) => {
+  if (!token || solved) return;
+  event.preventDefault();
+  dragging = true;
+  dragStartX = event.clientX;
+  dragStartLeft = handleLeft;
+  if (handle.setPointerCapture) {
+    try { handle.setPointerCapture(event.pointerId); } catch (error) { /* 捕获失败不影响拖动 */ }
+  }
+});
+
+window.addEventListener("pointermove", (event) => {
+  if (!dragging) return;
+  setHandleLeft(dragStartLeft + (event.clientX - dragStartX));
+});
+
+window.addEventListener("pointerup", () => {
+  if (!dragging) return;
+  dragging = false;
+  if (!solved) verify(handleLeft).catch(() => {});
+});
+
+refresh.addEventListener("click", () => {
+  loadChallenge().catch(() => {});
+});
+
+loadChallenge().catch(() => {});
+</script>
+</body>
+</html>

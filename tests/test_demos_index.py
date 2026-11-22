@@ -38,8 +38,9 @@ def test_index_links_all_four_demos(client):
 
     for path in DEMOS:
         assert f'href="{path}"' in body, f"索引页缺少 {path} 的链接"
-    # 本批两个可用，另外两个明确标为待建，避免用户点进去以为坏了。
-    assert body.count("待建") >= 2
+    # 四个 demo 都已交付，不该再出现「待建」占位。
+    assert "待建" not in body
+    assert body.count("可用") == len(DEMOS)
 
 
 def test_index_explains_each_demo():
@@ -52,7 +53,7 @@ def test_index_explains_each_demo():
 def test_demo_pages_are_served_and_need_no_token(client, monkeypatch):
     monkeypatch.setattr(auth, "API_TOKEN", "t" * 32)
 
-    for path in ("/demos", "/demos/altcha", "/demos/friendly"):
+    for path in ("/demos", *DEMOS):
         response = client.get(path)
         assert response.status_code == 200, path
         assert response.headers["content-type"].startswith("text/html")
@@ -63,6 +64,8 @@ def test_pages_do_not_load_external_assets():
         INDEX,
         (WEB / "demos" / "altcha.html").read_text(encoding="utf-8"),
         (WEB / "demos" / "friendly.html").read_text(encoding="utf-8"),
+        (WEB / "demos" / "geetest.html").read_text(encoding="utf-8"),
+        (WEB / "demos" / "shumei.html").read_text(encoding="utf-8"),
     ):
         assert "<script src=" not in page
         assert '<link rel="stylesheet"' not in page

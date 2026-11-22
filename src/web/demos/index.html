@@ -106,35 +106,35 @@
       </dl>
     </a>
 
-    <a class="demo pending" href="/demos/geetest" aria-disabled="true">
+    <a class="demo" href="/demos/geetest">
       <div class="head">
         <h2>GeeTest</h2>
         <span class="path">/demos/geetest</span>
-        <span class="badge pending">待建</span>
+        <span class="badge live">可用</span>
       </div>
       <dl>
         <dt>验证什么</dt>
-        <dd>v4 滑块形态：主文档 widget、缺口图与 <code>verified</code> 判据，不覆盖点选 / 无感模式（待建）。</dd>
+        <dd>v4 滑块形态：<code>.geetest_bg</code> / <code>.geetest_slice_bg</code> 两张程序生成的图、NCC 找缺口、拖动手柄，以及 <code>geetest_lock_success</code> 成功判据。</dd>
         <dt>怎么用</dt>
-        <dd>实现后打开 <code>/demos/geetest</code> 即可；当前是占位链接，打开会 404。</dd>
+        <dd>打开页面拖动滑块，或 <code>browser_navigate(..., handle_challenge=true)</code> 自动驱动；失败会露出 <code>.geetest_refresh</code>，求解器会点它换题。</dd>
         <dt>限制</dt>
-        <dd>只有 v4 滑块，iframe 内不支持。</dd>
+        <dd>只有 v4 滑块，不覆盖点选 / 无感 / adaptive 模式；iframe 内不支持；没有官方 SDK 的加密参数与回调。</dd>
       </dl>
     </a>
 
-    <a class="demo pending" href="/demos/shumei" aria-disabled="true">
+    <a class="demo" href="/demos/shumei">
       <div class="head">
         <h2>数美（Shumei）</h2>
         <span class="path">/demos/shumei</span>
-        <span class="badge pending">待建</span>
+        <span class="badge live">可用</span>
       </div>
       <dl>
         <dt>验证什么</dt>
-        <dd>只做 <code>mode-spatial_select</code>：「单一颜色、取最小面积」的点选提示语与弹窗 <code>verified</code> 判据（待建）。</dd>
+        <dd>只做 <code>mode-spatial_select</code>：6 个色块 + 「点击{颜色}的最小色块」提示语，颜色连通域取最小面积的 bbox 中心，成功态是同一 root 上的 <code>select_success</code>。</dd>
         <dt>怎么用</dt>
-        <dd>实现后打开 <code>/demos/shumei</code> 即可；当前是占位链接，打开会 404。</dd>
+        <dd>打开页面点目标色块，或 <code>browser_navigate(..., handle_challenge=true)</code>；被拒后页面自动换一张，求解器按 src 变化重新取图。</dd>
         <dt>限制</dt>
-        <dd>slide / select / icon_select / seq_select 都不支持，iframe 内不支持。</dd>
+        <dd>slide / select / icon_select / seq_select 都不支持；提示语只有「最小」这一种；iframe 内不支持。</dd>
       </dl>
     </a>
   </div>
