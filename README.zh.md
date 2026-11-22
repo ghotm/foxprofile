@@ -249,6 +249,22 @@ Claude Desktop 只能启动本地 MCP server：在同一台机器上使用 `foxp
 | `FOXPROFILE_NOVNC_RESOLUTION` | `1280x800x24` | 启用 noVNC 的 profile 的 Xvfb 屏幕尺寸 |
 | `FOXPROFILE_TWOCAPTCHA_API_KEY` | *(空)* | 用于处理 reCAPTCHA v2/v3 和 CutCaptcha 的 2Captcha 密钥 |
 
+### Profile 字段
+
+以下字段保存在 `profiles.json`，在创建 profile 或通过 `PATCH /profiles/{name}` 修改；它们不是环境变量。
+
+| 字段 | 默认值 | 说明 |
+| --- | --- | --- |
+| `engine` | `camoufox` | `camoufox`（Firefox）或 `chrome`（Chromium）；创建后不可更改 |
+| `os_type` | `windows` | fingerprint 生成时模拟的设备所属系统 |
+| `proxy` | *(空)* | 每个 profile 独立的 proxy；留空表示直连 |
+| `timezone`、`locale` | *(空)* | 固定值；留空表示跟随 proxy 的出口 IP |
+| `novnc` | `false` | 通过 noVNC 提供浏览器画面（需要 `FOXPROFILE_HEADLESS=virtual`） |
+| `captcha` | `false` | 启动时注入 `playwright-captcha`，并启用验证码端点 |
+| `click_stealth` | `false` | 以 Camoufox 的 `forceScopeAccess` 启动，让挑战点击能读取 closed shadow root |
+
+**`click_stealth`** 只对 Camoufox 生效，默认关闭；Chrome profile 在面板上会强制关掉它。开启后，runner 会在启动参数里加入 `forceScopeAccess=True` 和 `i_know_what_im_doing=True`，让 `page.evaluate` 在 system principal 下执行，从而读到 closed shadow root（`Element.shadowRootUnl`）——内置的 Cloudflare 点击正是靠这一点才点得到 Turnstile checkbox。代价是：`evaluate` 是公开的 REST 和 MCP 动作，开启它等于给调用方更高的页面权限，因此请按 profile 逐个开启，并且只在信任调用方时使用。它是启动参数，修改后需要重启该 profile 的浏览器才生效。它不能与 `captcha` 叠加：`captcha` 开启时 Cloudflare 交给 `playwright-captcha`，内置点击链路不参与（同一个 checkbox 有两个 owner 会互相重置）。
+
 ### Proxy 格式
 
 `host:port`、`http://host:port`、`https://...`、`socks4://...`、`socks5://...`，可附带 `user:pass@`。proxy 服务商常用的 `host:port:user:pass` 格式也可用。留空表示直连。
@@ -324,6 +340,44 @@ curl -X POST http://127.0.0.1:8000/api/v1/browser/tiktok-us-02/launch
 
 # 导出 cookie 为 cookies.txt
 curl "http://127.0.0.1:8000/api/v1/profiles/tiktok-us-02/cookies?format=netscape" -o cookies.txt
+```
+
+### navigate 的挑战处理
+
+`POST /api/v1/browser/{name}/page/navigate` 新增可选参数 `handle_challenge`（默认 `false`）。设为 `true` 时，`goto` 结束后 FoxProfile 会根据 HTML、响应头和状态码判定挑战类型，再按类型等待它消失，预算 45 秒。返回体保留 `url` 和 `title`，并多出一个键：
+
+```json
+{
+  "url": "https://example.com/",
+  "title": "Example",
+  "challenge": {
+    "type": "cloudflare-interstitial",
+    "resolution": "ok",
+    "solved": [],
+    "reason": ""
+  }
+}
+```
+
+不传该参数时，返回体与以前完全一致。即使没有检测到挑战，`challenge` 也存在（`type` 为 `"none"`、`resolution` 为 `"ok"`），调用方只需判断一个键。`solved` 列出途中解掉的页面内 widget（本批始终为空）；`reason` 只在结果降级时带有简短说明，例如 `cloudflare-wall`。
+
+| `resolution` | 含义 |
+| --- | --- |
+| `ok` | 本来就没有挑战，或挑战已通过 |
+| `timeout` | 45 秒预算用完；返回该值而不是抛错 |
+| `blocked` | 等待器认为已通过，但页面仍是墙；或该类型没有对应的等待器 |
+| `captcha-required` | 需要人工或后续批次的 solver |
+| `ip-blocked` | 站点确定性拒绝；需要更换 IP 或 proxy |
+
+本批实际等待 Cloudflare 间歇页、Imperva、Akamai、DDoS-Guard、AWS WAF、DataDome 和 Anubis。Cloudflare 的点击需要 profile 开启 `click_stealth`；未开启时仍会等待，但不会尝试点击。独立的 Turnstile widget、ALTCHA、Friendly Captcha、CAP、hCaptcha、reCAPTCHA、数美和 DuckDuckGo 直接返回 `captcha-required`；GeeTest 不是独立的 challenge 类型，本批同样不求解。这些 solver 会在后续批次接入。
+
+45 秒预算从 `goto` 结束后才开始，因此慢页面会叠加总耗时；如果整个请求超过页面动作的 60 秒超时，会以 504 结束，而不是返回 `challenge`。MCP 的 `browser_navigate(profile, url)` 本批尚未暴露 `handle_challenge`。
+
+```bash
+# 等待挑战通过，而不是拿到墙页
+curl -X POST http://127.0.0.1:8000/api/v1/browser/tiktok-us-02/page/navigate \
+  -H "Content-Type: application/json" \
+  -d '{"url": "https://example.com/", "handle_challenge": true}'
 ```
 
 ## 开发

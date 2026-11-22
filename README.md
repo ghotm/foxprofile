@@ -249,6 +249,22 @@ Everything is optional. To override defaults, copy `.env.example` to `.env`.
 | `FOXPROFILE_NOVNC_RESOLUTION` | `1280x800x24` | Xvfb screen size for profiles with noVNC enabled |
 | `FOXPROFILE_TWOCAPTCHA_API_KEY` | *(empty)* | 2Captcha key for reCAPTCHA v2/v3 and CutCaptcha solving |
 
+### Profile fields
+
+These live in `profiles.json` and are set at creation or with `PATCH /profiles/{name}`; they are not environment variables.
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `engine` | `camoufox` | `camoufox` (Firefox) or `chrome` (Chromium); fixed once the profile is created |
+| `os_type` | `windows` | Device persona the fingerprint is generated for |
+| `proxy` | *(blank)* | Per-profile proxy; blank means a direct connection |
+| `timezone`, `locale` | *(blank)* | Pinned values; blank follows the proxy's exit IP |
+| `novnc` | `false` | Serve the browser over noVNC (needs `FOXPROFILE_HEADLESS=virtual`) |
+| `captcha` | `false` | Add `playwright-captcha` to the launch and enable the CAPTCHA endpoints |
+| `click_stealth` | `false` | Launch Camoufox with `forceScopeAccess` so challenge clicks can read closed shadow roots |
+
+**`click_stealth`** is Camoufox-only and off by default; the panel disables it for Chrome profiles. With it on, the runner adds `forceScopeAccess=True` and `i_know_what_im_doing=True` to the launch options, so `page.evaluate` runs in the system principal and can reach a closed shadow root (`Element.shadowRootUnl`); that is what lets the built-in Cloudflare click reach a Turnstile checkbox. The trade-off: `evaluate` is a public REST and MCP action, so this gives callers more power inside the page. Enable it per profile, and only where you trust the callers. It is a launch option: restart the profile's browser for a change to apply. It does not stack with `captcha`; when `captcha` is on, Cloudflare is handled by `playwright-captcha` and the built-in click stays out of the way (two owners of the same checkbox reset each other).
+
 ### Proxy format
 
 `host:port`, `http://host:port`, `https://...`, `socks4://...`, `socks5://...`, optionally with `user:pass@`. The provider format `host:port:user:pass` works too. Blank means a direct connection.
@@ -326,6 +342,44 @@ curl -X POST http://127.0.0.1:8000/api/v1/browser/tiktok-us-02/launch
 
 # Export cookies as cookies.txt
 curl "http://127.0.0.1:8000/api/v1/profiles/tiktok-us-02/cookies?format=netscape" -o cookies.txt
+```
+
+### Bot challenges on navigate
+
+`POST /api/v1/browser/{name}/page/navigate` takes an optional `handle_challenge` (default `false`). With `true`, once `goto` settles FoxProfile classifies the page from its HTML, response headers and status, then waits for that vendor's challenge to clear, for at most 45 seconds. The response keeps `url` and `title` and adds one key:
+
+```json
+{
+  "url": "https://example.com/",
+  "title": "Example",
+  "challenge": {
+    "type": "cloudflare-interstitial",
+    "resolution": "ok",
+    "solved": [],
+    "reason": ""
+  }
+}
+```
+
+Without the parameter the body is exactly what it was before. `challenge` is present even when nothing was detected (`type: "none"`, `resolution: "ok"`), so a caller only tests one key. `solved` lists page widgets solved on the way (empty in this batch); `reason` carries a short text only when the result is a downgrade, such as `cloudflare-wall`.
+
+| `resolution` | Meaning |
+| --- | --- |
+| `ok` | No challenge, or it cleared |
+| `timeout` | The 45-second budget ran out; the request returns this instead of raising |
+| `blocked` | A waiter reported success but the page still shows a wall, or there is no waiter for that type |
+| `captcha-required` | Needs a person or a solver |
+| `ip-blocked` | The site refused outright; change the IP or proxy |
+
+This batch waits out Cloudflare interstitials, Imperva, Akamai, DDoS-Guard, AWS WAF, DataDome and Anubis. The Cloudflare click needs `click_stealth` on the profile; with it off the wait still runs but no click is attempted. A standalone Turnstile widget, ALTCHA, Friendly Captcha, CAP, hCaptcha, reCAPTCHA, Shumei and DuckDuckGo answer `captcha-required` straight away; GeeTest is not a separate challenge type and is not solved yet either. Solvers for those arrive in a later batch.
+
+The 45 seconds start after `goto`, so a slow page adds to the total; a request that outlives the 60-second page-action timeout ends as a 504 instead of returning a `challenge`. MCP's `browser_navigate(profile, url)` does not expose `handle_challenge` yet.
+
+```bash
+# Wait out a challenge instead of getting the wall page
+curl -X POST http://127.0.0.1:8000/api/v1/browser/tiktok-us-02/page/navigate \
+  -H "Content-Type: application/json" \
+  -d '{"url": "https://example.com/", "handle_challenge": true}'
 ```
 
 ## Development
