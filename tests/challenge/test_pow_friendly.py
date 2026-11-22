@@ -71,6 +71,14 @@ def _verify(puzzle: bytes, solutions: bytes) -> bool:
     return True
 
 
+# 参考实现的固定向量：由 ``lib.rs:187-206`` 的 threads=1 语义（nonce 从 0 起按
+# 1 递增）一次性生成，算法与 ``_verify`` 相同：对每个 index 找第一个
+# ``blake2b-256(padded)[:4]``（小端）< threshold 的 nonce。
+# puzzle 为 difficulty=128、nSolutions=2 的 32 字节布局；threshold=65530。
+REFERENCE_PUZZLE_HEX = "0000000000000000000000000100028000000000000000000000000000000000"
+REFERENCE_SOLUTIONS_HEX = "00000000f442000001000000ba080200"
+
+
 def _library_available() -> bool:
     return friendly._library_path() is not None
 
@@ -151,6 +159,31 @@ def test_invalid_puzzles_are_rejected_before_the_library_is_loaded(puzzle, missi
 
 def test_non_bytes_puzzle_is_rejected(missing_library):
     assert solve_friendly_v1("not-bytes") is None  # type: ignore[arg-type]
+
+
+# --------------------------------------------------------------------------- #
+# 协议验算：不依赖原生库，默认 CI 也一定会跑
+# --------------------------------------------------------------------------- #
+
+
+def test_reference_solutions_verify_without_the_native_library():
+    """把参考实现生成的固定解直接喂给 ``_verify``；这条用例永不 skip。"""
+    puzzle = bytes.fromhex(REFERENCE_PUZZLE_HEX)
+    solutions = bytes.fromhex(REFERENCE_SOLUTIONS_HEX)
+
+    assert puzzle[14] == 2 and puzzle[15] == 128
+    assert len(solutions) == puzzle[14] * 8
+    assert _verify(puzzle, solutions) is True
+
+
+def test_corrupting_a_solution_index_fails_verification():
+    """把第二条记录的 index 从 1 改成 7：哈希仍可能过，但下标绑定必须失败。"""
+    puzzle = bytes.fromhex(REFERENCE_PUZZLE_HEX)
+    solutions = bytearray(bytes.fromhex(REFERENCE_SOLUTIONS_HEX))
+    assert solutions[8] == 1
+    solutions[8] = 7
+
+    assert _verify(puzzle, bytes(solutions)) is False
 
 
 # --------------------------------------------------------------------------- #

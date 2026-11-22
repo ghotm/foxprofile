@@ -68,16 +68,52 @@ def test_oversize_result_is_rejected():
 
 
 def test_sigterm_ignoring_child_falls_through_to_kill(tmp_path):
-    """terminate() 被无视时，join(1) 之后必须 kill()；否则会一直挂住。"""
-    pid_file = tmp_path / "pid.txt"
-    started = time.monotonic()
+    """terminate() 被无视时，join(1) 之后必须 kill()；否则会一直挂住。
 
-    with pytest.raises(PowTimeout):
-        run_pow(pow_jobs.ignore_sigterm_then_sleep, str(pid_file).encode(), timeout_ms=500)
+    forkserver 首次启动/导入偶尔会吃掉大部分 500ms 预算，子进程还没写下 pid 就被
+    回收——这不是 kill 兜底失效。因此用监视线程轮询等待 pid 文件（不用固定 sleep
+    硬等），整轮都没等到就换一个文件重试；一旦拿到 pid，kill 断言与原来一致。
+    """
+    pid: int | None = None
+    elapsed = 0.0
 
-    elapsed = time.monotonic() - started
+    for attempt in range(3):
+        pid_file = tmp_path / f"pid-{attempt}.txt"
+        found: list[int] = []
+        stop = threading.Event()
+
+        def watch(path=pid_file, found=found, stop=stop) -> None:
+            while not stop.is_set():
+                try:
+                    text = path.read_text().strip()
+                except FileNotFoundError:
+                    text = ""
+                if text:
+                    found.append(int(text))
+                    return
+                time.sleep(0.01)
+
+        watcher = threading.Thread(target=watch, daemon=True)
+        watcher.start()
+        started = time.monotonic()
+        try:
+            with pytest.raises(PowTimeout):
+                run_pow(
+                    pow_jobs.ignore_sigterm_then_sleep,
+                    str(pid_file).encode(),
+                    timeout_ms=500,
+                )
+        finally:
+            stop.set()
+            watcher.join(timeout=1)
+            elapsed = max(elapsed, time.monotonic() - started)
+
+        if found:
+            pid = found[0]
+            break
+
+    assert pid is not None, "子进程连续三轮都没来得及写下 pid 文件"
     assert elapsed < 3.0, f"kill 兜底没有生效：{elapsed:.2f}s"
-    pid = int(pid_file.read_text())
     with pytest.raises(ProcessLookupError):
         os.kill(pid, 0)
 
