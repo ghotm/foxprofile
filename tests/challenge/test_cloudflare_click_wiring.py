@@ -208,5 +208,5 @@ def test_exhausted_budget_returns_timeout_with_at_most_one_click():
     )
 
     assert result == "timeout"
-    # 默认间隔 3000ms，30ms 预算内最多只来得及尝试一次。
-    assert len(clicks) <= 1
+    # 默认间隔 3000ms，30ms 预算内只来得及尝试一次（且必须尝试过）。
+    assert len(clicks) == 1

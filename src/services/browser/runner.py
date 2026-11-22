@@ -361,7 +361,10 @@ async def run_ws(
                 return 0
 
             control_runner, port, token = await control.serve(
-                context, initial_page=own_page, captcha=profile.captcha
+                context,
+                initial_page=own_page,
+                captcha=profile.captcha,
+                click_stealth=profile.click_stealth,
             )
             _safe_print(f"CONTROL:{port}:{token}")
             # Only now is the URL safe to publish: the launcher registers it in
@@ -514,7 +517,11 @@ async def run_browser(
             context.on("page", watch)
             context.on("close", lambda: close_event.set())
 
-            control_runner, port, token = await control.serve(context, captcha=profile.captcha)
+            control_runner, port, token = await control.serve(
+                context,
+                captcha=profile.captcha,
+                click_stealth=profile.click_stealth,
+            )
             # CONTROL must precede BROWSER_STARTED: the launcher reports the
             # profile ready on BROWSER_STARTED and callers may control it at once.
             _safe_print(f"CONTROL:{port}:{token}")

@@ -58,6 +58,10 @@ async def wait_cloudflare(
     ``click`` 是可选的点击回调（通常包装 ``click_cloudflare``）：只在当前判定仍是
     挑战页时驱动，首次活跃观测立即尝试一次，之后每 ``click_interval_ms`` 一次；
     回调的返回值/异常只进 debug 日志，不参与 ``Resolution`` 判定。
+
+    边界说明：``click_interval_ms`` 应大于 0；传 ``0`` 或负数等于取消节流（每个
+    活跃轮次都点一次）。源实现会在出现新的挑战帧时重置点击计时，这里没有移植
+    （需要 ``page.frames``），默认 3 秒节流下差异可忽略。
     """
     if budget.expired():
         return "timeout"
