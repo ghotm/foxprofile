@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>验证码 demo · FoxProfile</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Cpath fill='%23D9481A' d='M256 190H200L104 64 82 262 256 456Z'/%3E%3Cpath fill='%23FF6B2C' d='M256 190h56l96-126 22 198-174 194Z'/%3E%3Cpath fill='%23FFF4EC' d='M82 262l114 38 60 156ZM430 262l-114 38-60 156Z'/%3E%3C/svg%3E">
+<style>
+  :root {
+    --paper: #f6f6f2; --card: #ffffff; --ink: #1c211f; --ink-2: #4d5753;
+    --ink-3: #77817c; --rule: #dfe3db; --act: #c2510f; --ok: #1f7a50;
+    --bad: #b42330; --wait: #8a5a00;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --paper: #171a19; --card: #1f2422; --ink: #e8ece9; --ink-2: #b3bdb8;
+      --ink-3: #8b968f; --rule: #333b37; --act: #f08a4b; --ok: #6cd7a2;
+      --bad: #f07a86; --wait: #e4bb71;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--paper); color: var(--ink);
+    font: 15px/1.65 system-ui, -apple-system, "Segoe UI", "Noto Sans SC", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  main { max-width: 780px; margin: 0 auto; padding: 40px 20px 72px; }
+  .crumb { margin: 0 0 18px; font-size: 13px; color: var(--ink-3); }
+  .crumb a { color: var(--ink-2); text-decoration: none; border-bottom: 1px solid var(--rule); }
+  .crumb a:hover { color: var(--act); border-color: currentColor; }
+  h1 { margin: 0 0 8px; font-size: 27px; letter-spacing: -.02em; line-height: 1.25; }
+  .lead { margin: 0 0 26px; color: var(--ink-2); }
+  .note {
+    margin: 0 0 26px; padding: 12px 15px; border: 1px solid var(--rule);
+    border-left: 3px solid var(--wait); border-radius: 8px; background: var(--card);
+    font-size: 13.5px; color: var(--ink-2);
+  }
+  .list { display: grid; gap: 14px; }
+  .demo {
+    display: block; padding: 18px 20px; border: 1px solid var(--rule);
+    border-radius: 12px; background: var(--card); color: inherit; text-decoration: none;
+  }
+  a.demo { transition: border-color .15s, transform .15s; }
+  a.demo:hover { border-color: var(--act); transform: translateY(-1px); }
+  .demo.pending { opacity: .72; cursor: default; }
+  .head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+  .head h2 { margin: 0; font-size: 17px; letter-spacing: -.01em; }
+  .path { font: 12.5px ui-monospace, SFMono-Regular, Consolas, monospace; color: var(--ink-3); }
+  .badge {
+    margin-left: auto; padding: 2px 9px; border-radius: 999px; font-size: 11.5px;
+    font-weight: 600; border: 1px solid currentColor;
+  }
+  .badge.live { color: var(--ok); }
+  .badge.pending { color: var(--wait); }
+  dl { margin: 12px 0 0; display: grid; grid-template-columns: max-content 1fr; gap: 5px 14px; font-size: 13.5px; }
+  dt { color: var(--ink-3); font-weight: 600; white-space: nowrap; }
+  dd { margin: 0; color: var(--ink-2); }
+  code { font: 12.5px ui-monospace, SFMono-Regular, Consolas, monospace; background: var(--paper); padding: 1px 5px; border-radius: 5px; }
+  footer { margin-top: 30px; font-size: 12.5px; color: var(--ink-3); }
+  @media (max-width: 520px) {
+    main { padding: 26px 15px 56px; }
+    dl { grid-template-columns: 1fr; gap: 1px 0; }
+    dt { margin-top: 7px; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <p class="crumb"><a href="/guide#captcha">← 验证码能力文档</a> · <a href="/">面板</a></p>
+  <h1>可复现的真机验证</h1>
+  <p class="lead">这些页面由 FoxProfile 自己发挑战、自己验签，不依赖任何第三方 demo 站。用它们验证挑战层（检测 → 求解器 → 终态复核）在真实浏览器里能否跑通，也能手工点一遍看协议细节。</p>
+
+  <div class="note">页面与接口都不挂 API token，和 <code>/guide</code> 一样只是测试页。它们不读写 profile 数据，但请只在本地或内网实例上使用。</div>
+
+  <div class="list">
+    <a class="demo" href="/demos/altcha">
+      <div class="head">
+        <h2>ALTCHA</h2>
+        <span class="path">/demos/altcha</span>
+        <span class="badge live">可用</span>
+      </div>
+      <dl>
+        <dt>验证什么</dt>
+        <dd>检测层认出 <code>altcha-widget</code>；求解器只调用 <code>verify()</code>，然后靠隐藏字段长度或 <code>getState()==="verified"</code> 判通过。</dd>
+        <dt>怎么用</dt>
+        <dd>打开页面点「开始验证」，或让 <code>browser_navigate(..., handle_challenge=true)</code> 自己驱动；页面会显示找到的 number 与服务端校验结果。</dd>
+        <dt>限制</dt>
+        <dd>只有 v1 的 SHA-256 + 前缀难度，没有 v2 的 Argon2/SCRYPT 参数面；WebCrypto 需要 localhost 或 https。</dd>
+      </dl>
+    </a>
+
+    <a class="demo" href="/demos/friendly">
+      <div class="head">
+        <h2>Friendly Captcha</h2>
+        <span class="path">/demos/friendly</span>
+        <span class="badge live">可用</span>
+      </div>
+      <dl>
+        <dt>验证什么</dt>
+        <dd>检测层认出 <code>.frc-captcha</code>；求解器认识的两条入口都提供：<code>frcWidget.start()</code> 与 legacy <code>.frc-button</code> 点击，token 落到 <code>frc-captcha-response</code>。</dd>
+        <dt>怎么用</dt>
+        <dd>默认走 v2 的 <code>start()</code>；点页面上的「legacy 模式」链接后重新导航，求解器会改走点击路径。两种模式都能在页面上看到服务端校验结果。</dd>
+        <dt>限制</dt>
+        <dd>简化协议，只验证 driver 路径（发现 widget、触发、等 token），不是官方 Friendly 协议；真协议需要原生库 <code>libpowsolve</code> 与 provider frame。</dd>
+      </dl>
+    </a>
+
+    <a class="demo pending" href="/demos/geetest" aria-disabled="true">
+      <div class="head">
+        <h2>GeeTest</h2>
+        <span class="path">/demos/geetest</span>
+        <span class="badge pending">待建</span>
+      </div>
+      <dl>
+        <dt>验证什么</dt>
+        <dd>v4 滑块形态：主文档 widget、缺口图与 <code>verified</code> 判据，不覆盖点选 / 无感模式（待建）。</dd>
+        <dt>怎么用</dt>
+        <dd>实现后打开 <code>/demos/geetest</code> 即可；当前是占位链接，打开会 404。</dd>
+        <dt>限制</dt>
+        <dd>只有 v4 滑块，iframe 内不支持。</dd>
+      </dl>
+    </a>
+
+    <a class="demo pending" href="/demos/shumei" aria-disabled="true">
+      <div class="head">
+        <h2>数美（Shumei）</h2>
+        <span class="path">/demos/shumei</span>
+        <span class="badge pending">待建</span>
+      </div>
+      <dl>
+        <dt>验证什么</dt>
+        <dd>只做 <code>mode-spatial_select</code>：「单一颜色、取最小面积」的点选提示语与弹窗 <code>verified</code> 判据（待建）。</dd>
+        <dt>怎么用</dt>
+        <dd>实现后打开 <code>/demos/shumei</code> 即可；当前是占位链接，打开会 404。</dd>
+        <dt>限制</dt>
+        <dd>slide / select / icon_select / seq_select 都不支持，iframe 内不支持。</dd>
+      </dl>
+    </a>
+  </div>
+
+  <footer>页面不加载任何外部资源；所有挑战都在本进程内存里，重启即失效。</footer>
+</main>
+</body>
+</html>

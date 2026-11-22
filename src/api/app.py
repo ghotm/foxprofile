@@ -15,6 +15,7 @@ from .auth import require_token
 from .guard import LocalOnlyGuard
 from .routes import (
     browser_router,
+    demos,
     mcp_setup_router,
     page_router,
     profiles_router,
@@ -89,6 +90,8 @@ def create_app(container: Container, self_url: str | None = None) -> FastAPI:
     app.include_router(settings_router, prefix=API_PREFIX, dependencies=protected)
     # noVNC lives on the root path and authenticates through its query token.
     app.include_router(stream_router)
+    # 验证码 demo 与 /guide 同类：纯测试页，不读写 profile 数据，所以不挂 token。
+    app.include_router(demos.router)
     app.router.routes.append(mcp_route)
 
     @app.get(f"{API_PREFIX}/health", response_model=SuccessResponse, tags=["health"])

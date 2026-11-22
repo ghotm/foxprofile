@@ -1,0 +1,296 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>ALTCHA demo · FoxProfile</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Cpath fill='%23D9481A' d='M256 190H200L104 64 82 262 256 456Z'/%3E%3Cpath fill='%23FF6B2C' d='M256 190h56l96-126 22 198-174 194Z'/%3E%3Cpath fill='%23FFF4EC' d='M82 262l114 38 60 156ZM430 262l-114 38-60 156Z'/%3E%3C/svg%3E">
+<style>
+  :root {
+    --paper: #f6f6f2; --card: #ffffff; --sunk: #edefe8; --ink: #1c211f;
+    --ink-2: #4d5753; --ink-3: #77817c; --rule: #dfe3db; --act: #c2510f;
+    --ok: #1f7a50; --bad: #b42330; --wait: #8a5a00;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --paper: #171a19; --card: #1f2422; --sunk: #262c29; --ink: #e8ece9;
+      --ink-2: #b3bdb8; --ink-3: #8b968f; --rule: #333b37; --act: #f08a4b;
+      --ok: #6cd7a2; --bad: #f07a86; --wait: #e4bb71;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--paper); color: var(--ink);
+    font: 15px/1.65 system-ui, -apple-system, "Segoe UI", "Noto Sans SC", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  main { max-width: 780px; margin: 0 auto; padding: 40px 20px 72px; }
+  .crumb { margin: 0 0 18px; font-size: 13px; color: var(--ink-3); }
+  .crumb a { color: var(--ink-2); text-decoration: none; border-bottom: 1px solid var(--rule); }
+  .crumb a:hover { color: var(--act); border-color: currentColor; }
+  h1 { margin: 0 0 8px; font-size: 27px; letter-spacing: -.02em; line-height: 1.25; }
+  .lead { margin: 0 0 24px; color: var(--ink-2); }
+  section {
+    margin: 16px 0; padding: 18px 20px; border: 1px solid var(--rule);
+    border-radius: 12px; background: var(--card);
+  }
+  section h2 { margin: 0 0 10px; font-size: 16px; }
+  section p { margin: 8px 0; color: var(--ink-2); font-size: 13.5px; }
+  ul { margin: 8px 0; padding-left: 20px; color: var(--ink-2); font-size: 13.5px; }
+  li { margin: 5px 0; }
+  code { font: 12.5px ui-monospace, SFMono-Regular, Consolas, monospace; background: var(--sunk); padding: 1px 5px; border-radius: 5px; }
+  pre {
+    margin: 8px 0 0; padding: 13px 15px; border-radius: 8px; background: #14211d;
+    color: #dfeae5; font: 12px/1.65 ui-monospace, SFMono-Regular, Consolas, monospace;
+    white-space: pre-wrap; word-break: break-word; overflow: auto;
+  }
+  .actions { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-top: 14px; }
+  button {
+    height: 36px; padding: 0 16px; border-radius: 8px; border: 1px solid var(--act);
+    background: var(--act); color: #fff; font: 600 13.5px system-ui, sans-serif; cursor: pointer;
+  }
+  button.ghost { background: transparent; color: var(--act); }
+  button:disabled { opacity: .55; cursor: progress; }
+  .status {
+    display: flex; gap: 9px; align-items: baseline; margin: 14px 0 0; padding: 10px 12px;
+    border-radius: 8px; background: var(--sunk); font-size: 13.5px; color: var(--ink-2);
+  }
+  .status::before { content: "•"; font-weight: 700; color: var(--ink-3); }
+  .status.ok { background: color-mix(in srgb, var(--ok) 12%, transparent); color: var(--ok); }
+  .status.ok::before { color: var(--ok); }
+  .status.err { background: color-mix(in srgb, var(--bad) 12%, transparent); color: var(--bad); }
+  .status.err::before { color: var(--bad); }
+  .status.busy { background: color-mix(in srgb, var(--wait) 12%, transparent); color: var(--wait); }
+  .status.busy::before { color: var(--wait); }
+  .detail { margin: 8px 0 0; font: 12px/1.6 ui-monospace, SFMono-Regular, Consolas, monospace; color: var(--ink-3); word-break: break-all; }
+  /* 自定义元素本体：一颗状态点 + 一行文案。求解器只读它的 state/getState。 */
+  altcha-widget {
+    display: flex; gap: 10px; align-items: center; padding: 12px 14px;
+    border: 1px solid var(--rule); border-radius: 9px; background: var(--paper);
+    font-size: 13.5px; color: var(--ink-2);
+  }
+  altcha-widget .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--ink-3); flex: none; }
+  altcha-widget[state="verified"] .dot { background: var(--ok); }
+  altcha-widget[state="verifying"] .dot { background: var(--wait); }
+  altcha-widget[state="error"] .dot { background: var(--bad); }
+  .note {
+    margin: 18px 0 0; padding: 12px 15px; border: 1px solid var(--rule);
+    border-left: 3px solid var(--wait); border-radius: 8px; background: var(--card);
+    font-size: 13px; color: var(--ink-2);
+  }
+</style>
+</head>
+<body>
+<main>
+  <p class="crumb"><a href="/demos">← 全部 demo</a> · <a href="/guide#captcha">验证码文档</a></p>
+  <h1>ALTCHA（自建 PoW widget）</h1>
+  <p class="lead">后端签发 SHA-256 挑战（难度 2 个十六进制字符，期望约 256 次尝试）；页面里的 <code>&lt;altcha-widget&gt;</code> 用 WebCrypto 找解，把证明写回隐藏字段并把 state 置为 <code>verified</code>。挑战层只负责调用 <code>verify()</code>，不写 DOM。</p>
+
+  <section>
+    <h2>现场验证</h2>
+    <form id="altcha-form" onsubmit="return false">
+      <altcha-widget name="altcha"></altcha-widget>
+      <input type="hidden" name="altcha" id="altcha-value" value="" autocomplete="off">
+    </form>
+    <div class="actions">
+      <button id="start" type="button">开始验证（调用 verify()）</button>
+      <button id="submit" type="button" class="ghost">提交服务端校验</button>
+    </div>
+    <p id="status" class="status">等待开始</p>
+    <p id="detail" class="detail">widget state: unverified</p>
+  </section>
+
+  <section>
+    <h2>验证什么</h2>
+    <ul>
+      <li>检测层：静态 HTML 里同时有 <code>&lt;altcha-widget&gt;</code> 与 <code>&lt;input name="altcha"&gt;</code>，应识别为 <code>altcha</code>。</li>
+      <li>求解器发现：<code>altcha-widget</code> 上 <code>verify()</code> 已就绪（<code>typeof widget.verify === "function"</code>），且 <code>getState()</code> 可读。</li>
+      <li>成功判据：隐藏字段 <code>input[name^="altcha"]</code> 的值长度 &gt; 20，或 state / data-state 为 <code>verified</code>。</li>
+      <li>服务端：重算 <code>sha256(salt + number)</code> 的前缀，并核对 salt / signature 与签发 token 一致。</li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>怎么用</h2>
+    <p>浏览器里点上面的按钮即可；要让挑战层自己跑，用 <code>handle_challenge=true</code> 打开本页：</p>
+    <pre>browser_navigate(profile="demo", url="http://127.0.0.1:8000/demos/altcha", handle_challenge=true)
+# 期望返回 challenge.type == "altcha"，resolution == "ok"
+
+curl -s -X POST http://127.0.0.1:8000/demos/altcha/challenge
+# {"algorithm":"SHA-256","challenge":"00","salt":"...","signature":"...","maxnumber":65536,"token":"..."}</pre>
+  </section>
+
+  <section>
+    <h2>限制</h2>
+    <ul>
+      <li>只有 v1 的 SHA-256 + 前缀难度，不是 ALTCHA v2 的 Argon2 / SCRYPT 协议；服务端也不签发官方签名，只在进程内存里记住 salt / signature。</li>
+      <li>WebCrypto 的 <code>crypto.subtle</code> 只在 localhost 或 https 下可用；用局域网 IP 走 http 会直接报错（状态会显示 error）。</li>
+      <li>挑战与 token 都只活在本进程内，300 秒过期或重启即失效；多 worker 部署时 challenge 与 verify 必须落在同一个进程。</li>
+    </ul>
+  </section>
+
+  <div class="note">这个页面模拟的是 ALTCHA <b>v1 legacy</b> 的协议形态：base64(JSON) 证明 envelope，键为 <code>algorithm, challenge, salt, signature, number, took</code>，与服务端 <code>build_altcha_proof</code> 保持一致。</div>
+</main>
+
+<script>
+"use strict";
+const statusEl = document.getElementById("status");
+const detailEl = document.getElementById("detail");
+const input = document.getElementById("altcha-value");
+const startBtn = document.getElementById("start");
+const submitBtn = document.getElementById("submit");
+
+function setStatus(kind, text) {
+  statusEl.className = "status" + (kind ? " " + kind : "");
+  statusEl.textContent = text;
+}
+
+function setDetail(text) {
+  detailEl.textContent = text;
+}
+
+function encodeBase64(text) {
+  const bytes = new TextEncoder().encode(text);
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary);
+}
+
+async function sha256Hex(text) {
+  if (!globalThis.crypto || !crypto.subtle) {
+    throw new Error("crypto.subtle 不可用：请用 localhost 或 https 打开本页");
+  }
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+async function postJSON(url, body) {
+  const response = await fetch(url, {
+    method: "POST",
+    headers: body ? { "Content-Type": "application/json" } : undefined,
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(payload.detail || "HTTP " + response.status);
+  }
+  return payload;
+}
+
+class AltchaWidget extends HTMLElement {
+  constructor() {
+    super();
+    this._state = "unverified";
+    this._token = "";
+    this._solved = null;
+    this._running = null;
+  }
+
+  connectedCallback() {
+    this.innerHTML = '<span class="dot"></span><span class="altcha-label">未开始</span>';
+    this._sync();
+  }
+
+  getState() {
+    return this._state;
+  }
+
+  _sync() {
+    this.setAttribute("state", this._state);
+    const label = this.querySelector(".altcha-label");
+    if (label) {
+      const text = { unverified: "未开始", verifying: "计算中…", verified: "已验证", error: "失败" };
+      label.textContent = text[this._state] || this._state;
+    }
+    setDetail("widget state: " + this._state);
+    startBtn.disabled = this._state === "verifying";
+  }
+
+  _setState(state) {
+    this._state = state;
+    this._sync();
+  }
+
+  /* 求解器唯一会调用的入口；返回 Promise，失败时 state=error 并抛出原因。 */
+  verify() {
+    if (this._state === "verified") return Promise.resolve(this._solved);
+    if (this._running) return this._running;
+    this._running = this._solve().finally(() => {
+      this._running = null;
+    });
+    return this._running;
+  }
+
+  async _solve() {
+    this._setState("verifying");
+    setStatus("busy", "已取到挑战，正在搜索 number…");
+    const started = performance.now();
+    try {
+      const challenge = await postJSON("/demos/altcha/challenge");
+      this._token = challenge.token;
+      setDetail(
+        "challenge=" + challenge.challenge + " maxnumber=" + challenge.maxnumber +
+        " salt=" + challenge.salt.slice(0, 8) + "…"
+      );
+
+      let number = null;
+      for (let candidate = 0; candidate <= challenge.maxnumber; candidate += 1) {
+        const digest = await sha256Hex(challenge.salt + candidate);
+        if (digest.startsWith(challenge.challenge)) {
+          number = candidate;
+          break;
+        }
+        if (candidate > 0 && candidate % 4096 === 0) {
+          setStatus("busy", "已尝试 " + candidate + " 次，继续搜索…");
+        }
+      }
+      if (number === null) {
+        throw new Error("在 maxnumber=" + challenge.maxnumber + " 次内没有找到解");
+      }
+
+      const envelope = {
+        algorithm: challenge.algorithm,
+        challenge: challenge.challenge,
+        salt: challenge.salt,
+        signature: challenge.signature,
+        number: number,
+        took: Math.max(0, Math.round(performance.now() - started)),
+      };
+      input.value = encodeBase64(JSON.stringify(envelope));
+      this._solved = envelope;
+      this._setState("verified");
+      setStatus("ok", "已验证：number=" + number + "，证明已写入 input[name=altcha]");
+      return envelope;
+    } catch (error) {
+      this._setState("error");
+      setStatus("err", "验证失败：" + (error && error.message ? error.message : error));
+      throw error;
+    }
+  }
+}
+
+customElements.define("altcha-widget", AltchaWidget);
+
+const widget = document.querySelector("altcha-widget");
+
+startBtn.addEventListener("click", () => {
+  widget.verify().catch(() => {});
+});
+
+submitBtn.addEventListener("click", async () => {
+  if (!input.value) {
+    setStatus("err", "还没有证明：先点「开始验证」");
+    return;
+  }
+  setStatus("busy", "提交服务端校验…");
+  try {
+    await postJSON("/demos/altcha/verify", { token: widget._token, payload: input.value });
+    setStatus("ok", "服务端校验通过（ok: true）");
+  } catch (error) {
+    setStatus("err", "服务端校验失败：" + (error && error.message ? error.message : error));
+  }
+});
+</script>
+</body>
+</html>
