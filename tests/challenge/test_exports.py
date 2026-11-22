@@ -57,7 +57,20 @@ REQUIRED_BY_MODULE: dict[str, tuple[str, ...]] = {
         "wait_visible",
         "wait_turnstile_widget",
     ),
-    "solvers": ("solve_altcha", "solve_friendly", "solve_cap"),
+    "solvers": (
+        "solve_altcha",
+        "solve_friendly",
+        "solve_cap",
+        "solve_geetest",
+        "solve_shumei",
+        "solve_embedded",
+        "match_geetest_piece",
+        "find_geetest_notch",
+        "analyze_click_captcha",
+        "has_geetest_slide",
+        "has_shumei_widget",
+        "ShumeiTarget",
+    ),
     "pow": ("prewarm",),
 }
 
