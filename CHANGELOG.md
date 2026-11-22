@@ -13,7 +13,7 @@
 - Tài liệu `docs/WS.md` (quy ước client WebSocket) và `docs/DEPLOY.md` (Docker, volume, khôi phục sau rebuild).
 
 ### Thay đổi
-- Ngôn ngữ của web panel chuyển từ tiếng Việt sang tiếng Trung: mặc định là `zh` (bấm "中文"), English vẫn dùng được; tài liệu có bản tiếng Trung `README.zh.md` thay cho `README.vi.md`.
+- Web 面板语言从越南语改为中文：默认 `zh`（点"中文"），English 仍可用；文档新增中文版 `README.zh.md` 取代 `README.vi.md`。
 - Ở chế độ server (`python -m src.server`), mỗi profile chạy một launch server WebSocket với context bền (`FOXPROFILE_WS_MODE=1`), và REST/MCP trở thành client của chính phiên đó thay vì runner tự mở trình duyệt. Hành vi REST/MCP không đổi; chế độ desktop giữ nguyên.
 - Dữ liệu cũ được nâng cấp tại chỗ: profile thiếu `novnc`/`captcha` nhận `false`, có ghi `schema_version.json`; nếu `runtime.json` khác phiên bản đang chạy, FoxProfile sao lưu profile vào `backups/` rồi từ chối khởi động, không tự xóa hay tạo lại profile.
 - Cấu hình mới: `FOXPROFILE_WS_MODE`, `FOXPROFILE_WS_PORT`, `FOXPROFILE_PUBLIC_WS_HOST`, `FOXPROFILE_NOVNC_RESOLUTION`, `FOXPROFILE_TWOCAPTCHA_API_KEY`; mỗi profile có thêm hai cờ `novnc` và `captcha`.
