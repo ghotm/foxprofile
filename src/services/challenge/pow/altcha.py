@@ -14,6 +14,10 @@
   字节再失败。
 
 两个函数都不 import playwright，也不联网。
+
+**接线约束：** :func:`solve_altcha_v1` 内部是同步阻塞的 :func:`run_pow`（最坏约
+3 秒），async 层必须先用 ``loop.run_in_executor`` 卸载；当前活页面的 ALTCHA 路径
+按源实现只触发 widget 的 ``verify()``，不调用本地求解，因此没有事件循环上的调用点。
 """
 
 from __future__ import annotations

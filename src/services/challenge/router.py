@@ -1,20 +1,24 @@
-"""挑战分派：把检测结果交给对应的等待器，并在等待器报 ``ok`` 之后复核终态。
+"""挑战分派：把检测结果交给对应的等待器/求解器，并在报 ``ok`` 之后复核终态。
 
 这个模块**只做分派**，不含任何浏览器交互细节：页面由调用方传入，等待器只经
 ``WaitPage`` 协议使用它；Cloudflare 的点击链路通过 ``click`` 回调挂进等待器，
 因此这里不 import playwright，也不关心挑战帧长什么样。
 
-分派表是模块级常量，调用方可以用 ``waiters=`` 覆盖其中任意一项——测试因此
-不必伪造整条等待链路，只要换掉关心的那一个等待器。
+分派表是模块级常量，调用方可以用 ``waiters=`` / ``solvers=`` 覆盖其中任意一项
+——测试因此不必伪造整条等待链路，只要换掉关心的那一个执行者。
 
-两条与源实现对齐、但容易被忽略的规则：
+与源实现对齐、但容易被忽略的规则：
 
-- **页面内嵌 widget 不是墙**。Turnstile / hCaptcha / reCAPTCHA / CAP / ALTCHA /
-  Friendly Captcha / 数美 / DuckDuckGo 的异常页都要人（或后续批次的 solver）
-  在页面里操作，等待器只会空转到超时，所以直接报 ``captcha-required``。
-- **``ok`` 之后仍要看一眼页面**。等待器的通过证据（``cf_clearance``、标题轮询）
-  可能早于一次没跟上的跳转，``persistent_browser_wall`` 用等待结束后的页面内容
-  与 URL 做最后裁决；仍是墙就把 ``resolution`` 降级成 ``blocked``。
+- **等待器与求解器职责不同**。前者等墙自己过去（``cf_clearance``、标题轮询），
+  后者只驱动页面内的 widget（Turnstile 独立 widget、ALTCHA、Friendly、CAP），
+  然后把控制权交回同一套终态复核。求解器只触发、不写回 DOM。
+- **还没有求解器的 widget 不是墙**。hCaptcha / reCAPTCHA / 数美 / DuckDuckGo
+  的异常页都要人（或后续批次的 solver）在页面里操作，等待只会空转到超时，
+  所以直接报 ``captcha-required``。
+- **``ok`` 之后仍要看一眼页面**。等待器/求解器的通过证据（``cf_clearance``、
+  标题轮询、隐藏 input 的 token）可能早于一次没跟上的跳转，
+  ``persistent_browser_wall`` 用结束后的页面内容与 URL 做最后裁决；仍是墙就把
+  ``resolution`` 降级成 ``blocked``。
 """
 
 from __future__ import annotations
@@ -22,9 +26,12 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 
+from src.core.logging import get_logger
+
 from .browser_wall import persistent_browser_wall
 from .budget import Budget
 from .detect import detect_challenge_type
+from .solvers import solve_altcha, solve_cap, solve_friendly
 from .types import ChallengeOutcome, ChallengeType, Resolution
 from .waiters import (
     wait_akamai,
@@ -34,13 +41,17 @@ from .waiters import (
     wait_datadome,
     wait_ddosguard,
     wait_imperva,
+    wait_turnstile_widget,
 )
 from .waiters.cloudflare_click import click_cloudflare
 
-# 归一化后的等待器签名：前两个位置参数是页面与预算，其余关键字由 router 填。
-# 真实等待器的参数各不相同（有的收 ``initial``、有的只收 ``url``），下面的
+# 归一化后的等待器/求解器签名：前两个位置参数是页面与预算，其余关键字由 router
+# 填。真实实现的参数各不相同（有的收 ``initial``、有的只收 ``url``），下面的
 # 小适配器负责把统一签名翻译成各自需要的形状。
 ChallengeWaiter = Callable[..., Awaitable[Resolution]]
+ChallengeSolver = Callable[..., Awaitable[Resolution]]
+
+logger = get_logger("challenge.router")
 
 
 async def _cloudflare(
@@ -139,16 +150,67 @@ DEFAULT_WAITERS: dict[ChallengeType, ChallengeWaiter] = {
     "anubis": _anubis,
 }
 
-# 页面内 widget：M3 不调用等待器，也不尝试点击，统一让调用方去解（后续批次）。
-# 这些是页面内容而不是拦截墙，等下去只会白白消耗掉整个预算。
+
+async def _turnstile(
+    page: Any,
+    budget: Budget,
+    *,
+    url: str,
+    headers: Mapping[str, str] | None,
+    click: Callable[[], Awaitable[object]] | None,
+) -> Resolution:
+    """页面内嵌的 Turnstile widget：等 token，点击由调用方按需注入。"""
+    return await wait_turnstile_widget(page, budget, click=click)
+
+
+async def _altcha(
+    page: Any,
+    budget: Budget,
+    *,
+    url: str,
+    headers: Mapping[str, str] | None,
+    click: Callable[[], Awaitable[object]] | None,
+) -> Resolution:
+    return await solve_altcha(page, budget)
+
+
+async def _friendly(
+    page: Any,
+    budget: Budget,
+    *,
+    url: str,
+    headers: Mapping[str, str] | None,
+    click: Callable[[], Awaitable[object]] | None,
+) -> Resolution:
+    return await solve_friendly(page, budget)
+
+
+async def _cap(
+    page: Any,
+    budget: Budget,
+    *,
+    url: str,
+    headers: Mapping[str, str] | None,
+    click: Callable[[], Awaitable[object]] | None,
+) -> Resolution:
+    return await solve_cap(page, budget)
+
+
+# 页面内 widget → 各自只触发、不写回的求解器。它们需要的是页面 DOM（``evaluate``
+# 与 CAP 的坐标点击），而不是等待器的 ``WaitPage``；统一签名由上面的适配器补齐。
+DEFAULT_SOLVERS: dict[ChallengeType, ChallengeSolver] = {
+    "cloudflare-turnstile": _turnstile,
+    "altcha": _altcha,
+    "friendly-captcha": _friendly,
+    "cap": _cap,
+}
+
+# 还没有求解器的页面内 widget：M5 才做。这些是页面内容而不是拦截墙，等下去只会
+# 白白消耗掉整个预算，所以直接报 captcha-required。
 PAGE_CAPTCHA_TYPES: dict[ChallengeType, Resolution] = {
-    "cloudflare-turnstile": "captcha-required",
     "hcaptcha": "captcha-required",
     "recaptcha": "captcha-required",
-    "cap": "captcha-required",
     "shumei": "captcha-required",
-    "altcha": "captcha-required",
-    "friendly-captcha": "captcha-required",
     "duckduckgo": "captcha-required",
 }
 
@@ -158,6 +220,15 @@ def _click_callback(page: Any, budget: Budget) -> Callable[[], Awaitable[object]
 
     async def click() -> object:
         return await click_cloudflare(page, budget)
+
+    return click
+
+
+def _turnstile_click_callback(page: Any, budget: Budget) -> Callable[[], Awaitable[object]]:
+    """Turnstile widget 的点击回调：源实现明确 ``allowKeyboard=false``。"""
+
+    async def click() -> object:
+        return await click_cloudflare(page, budget, allow_keyboard=False)
 
     return click
 
@@ -190,35 +261,54 @@ async def route_challenge(
     html: str | None,
     click_enabled: bool,
     waiters: Mapping[ChallengeType, ChallengeWaiter] | None = None,
+    solvers: Mapping[ChallengeType, ChallengeSolver] | None = None,
 ) -> ChallengeOutcome:
     """按检测结果分派挑战处理，返回类型与最终归宿。
 
     ``html`` / ``headers`` / ``status`` 是 ``goto`` 之后那一份响应；``url`` 是
-    请求的目标地址。等待器返回 ``ok`` 后会重新读取页面内容与当前 URL 复核：
-    仍有墙则降级为 ``blocked``，``reason`` 取 ``Wall.reason``。
+    请求的目标地址。等待器/求解器返回 ``ok`` 后会重新读取页面内容与当前 URL
+    复核：仍有墙则降级为 ``blocked``，``reason`` 取 ``Wall.reason``。
+
+    分派顺序：等待器表 → 求解器表 → 仍未接线的 ``PAGE_CAPTCHA_TYPES`` →
+    ``blocked``。两张表由不同执行者组成且互不重叠，覆盖参数只影响自己那张表。
     """
     challenge = detect_challenge_type(html, headers, status)
     if challenge == "none":
         # 没有墙：一行浏览器交互都不该发生。
         return ChallengeOutcome("none", "ok")
 
-    page_resolution = PAGE_CAPTCHA_TYPES.get(challenge)
-    if page_resolution is not None:
-        return ChallengeOutcome(challenge, page_resolution)
+    waiter_table: dict[ChallengeType, ChallengeWaiter] = {**DEFAULT_WAITERS, **(waiters or {})}
+    solver_table: dict[ChallengeType, ChallengeSolver] = {**DEFAULT_SOLVERS, **(solvers or {})}
 
-    table: dict[ChallengeType, ChallengeWaiter] = {**DEFAULT_WAITERS, **(waiters or {})}
-    waiter = table.get(challenge)
-    if waiter is None:
+    waiter = waiter_table.get(challenge)
+    solver = solver_table.get(challenge)
+    if waiter is not None:
+        # 点击链路只属于 Cloudflare：其它厂商的等待器没有可点的 widget。
+        click = (
+            _click_callback(page, budget)
+            if click_enabled and challenge == "cloudflare-interstitial"
+            else None
+        )
+        resolution = await waiter(page, budget, url=url, headers=headers, click=click)
+    elif solver is not None:
+        # 求解器不重试：它说 captcha-required 就是定论，说 ok 也交给下面的终态复核。
+        click = (
+            _turnstile_click_callback(page, budget)
+            if click_enabled and challenge == "cloudflare-turnstile"
+            else None
+        )
+        try:
+            resolution = await solver(page, budget, url=url, headers=headers, click=click)
+        except Exception as exc:  # noqa: BLE001 - 求解器异常不能冒泡到 REST
+            logger.debug("%s 求解器异常，交回人工：%s", challenge, type(exc).__name__)
+            return ChallengeOutcome(challenge, "captcha-required")
+    else:
+        page_resolution = PAGE_CAPTCHA_TYPES.get(challenge)
+        if page_resolution is not None:
+            return ChallengeOutcome(challenge, page_resolution)
         # 新增类型却忘了登记：不能当成通过，也不要静默空转。
-        return ChallengeOutcome(challenge, "blocked", reason=f"no waiter for {challenge}")
+        return ChallengeOutcome(challenge, "blocked", reason=f"no waiter or solver for {challenge}")
 
-    # 点击链路只属于 Cloudflare：其它厂商的等待器没有可点的 widget。
-    click = (
-        _click_callback(page, budget)
-        if click_enabled and challenge == "cloudflare-interstitial"
-        else None
-    )
-    resolution = await waiter(page, budget, url=url, headers=headers, click=click)
     if resolution != "ok":
         return ChallengeOutcome(challenge, resolution)
 

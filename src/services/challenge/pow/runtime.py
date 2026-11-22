@@ -30,6 +30,10 @@ import time
 from collections.abc import Callable
 from typing import Any
 
+from src.core.logging import get_logger
+
+logger = get_logger("challenge.pow")
+
 # 请求与响应共用同一个上限：源实现按字符计，这里按字节计，严格不宽于源实现。
 MAX_PAYLOAD_BYTES = 16_384
 
@@ -44,6 +48,13 @@ _POLL_SECONDS = 0.05
 
 # 全局单槽：同一时刻只允许一个 PoW 子进程，其余调用在锁上排队。
 _POW_SLOT = threading.Lock()
+
+# forkserver 预热用的极小任务与它的预算：只为了让服务器进程把本模块导入好。
+_PREWARM_TIMEOUT_MS = 1_000
+
+# 预热的幂等状态：模块级标志 + 锁，多次并发调用也只有第一次真的起进程。
+_PREWARM_LOCK = threading.Lock()
+_PREWARMED = False
 
 
 def _select_start_method() -> str:
@@ -119,6 +130,34 @@ def run_pow(job: Callable[[bytes], bytes], payload: bytes, timeout_ms: int) -> b
 
     with _POW_SLOT:
         return _run_in_child(job, data, limit_ms)
+
+
+def prewarm() -> None:
+    """预热 forkserver：让第一次真实 PoW 不必再付导入整条包链的启动成本。
+
+    幂等：模块级标志 + 锁，并发调用也只有第一次真的起子进程。**永不抛异常**——
+    预热失败只意味着首个求解会慢一些，不能让导航因此失败；失败也不重试，避免
+    每次导航都再起一次注定失败的子进程。
+
+    这是同步阻塞调用（最坏约 1 秒 + 清理时间），和 :func:`run_pow` 一样必须由
+    async 调用方用 ``loop.run_in_executor`` 卸载。
+    """
+    global _PREWARMED
+    with _PREWARM_LOCK:
+        if _PREWARMED:
+            return
+        # 先置位再执行：失败也不重试，且避免并发调用各起一个子进程。
+        _PREWARMED = True
+
+    try:
+        run_pow(_prewarm_job, b"", _PREWARM_TIMEOUT_MS)
+    except Exception as exc:  # noqa: BLE001 - 预热失败绝不允许冒泡
+        logger.debug("PoW forkserver 预热失败（首个求解会慢一些）：%s", exc)
+
+
+def _prewarm_job(payload: bytes) -> bytes:
+    """预热用的极小任务：必须是模块级函数，子进程按模块名重新导入它。"""
+    return b""
 
 
 def _run_in_child(job: Callable[[bytes], bytes], payload: bytes, limit_ms: int) -> bytes:

@@ -359,17 +359,17 @@ curl "http://127.0.0.1:8000/api/v1/profiles/tiktok-us-02/cookies?format=netscape
 }
 ```
 
-不传该参数时，返回体与以前完全一致。即使没有检测到挑战，`challenge` 也存在（`type` 为 `"none"`、`resolution` 为 `"ok"`），调用方只需判断一个键。`solved` 列出途中解掉的页面内 widget（本批始终为空）；`reason` 只在结果降级时带有简短说明，例如 `cloudflare-wall`。
+不传该参数时，返回体与以前完全一致。即使没有检测到挑战，`challenge` 也存在（`type` 为 `"none"`、`resolution` 为 `"ok"`），调用方只需判断一个键。`solved` 列出途中解掉的页面内 widget；当前求解成功只体现在 `resolution` 上，该字段仍为空，逐项汇报留待后续批次。`reason` 只在结果降级时带有简短说明，例如 `cloudflare-wall`。
 
 | `resolution` | 含义 |
 | --- | --- |
 | `ok` | 本来就没有挑战，或挑战已通过 |
 | `timeout` | 45 秒预算用完；返回该值而不是抛错 |
-| `blocked` | 等待器认为已通过，但页面仍是墙；或该类型没有对应的等待器 |
+| `blocked` | 等待器/求解器认为已通过，但页面仍是墙；或该类型没有对应的执行者 |
 | `captcha-required` | 需要人工或后续批次的 solver |
 | `ip-blocked` | 站点确定性拒绝；需要更换 IP 或 proxy |
 
-本批实际等待 Cloudflare 间歇页、Imperva、Akamai、DDoS-Guard、AWS WAF、DataDome 和 Anubis。Cloudflare 的点击需要 profile 开启 `click_stealth`；未开启时仍会等待，但不会尝试点击。独立的 Turnstile widget、ALTCHA、Friendly Captcha、CAP、hCaptcha、reCAPTCHA、数美和 DuckDuckGo 直接返回 `captcha-required`；GeeTest 不是独立的 challenge 类型，本批同样不求解。这些 solver 会在后续批次接入。
+本批实际等待 Cloudflare 间歇页、Imperva、Akamai、DDoS-Guard、AWS WAF、DataDome 和 Anubis；Cloudflare 的四段点击链需要 profile 开启 `click_stealth`，未开启时仍会等待，但不会尝试点击。本批还会驱动能触发的页面内 widget：独立的 Turnstile widget（等 token；`click_stealth` 开启时最多点三次，且与源实现一致不发送键盘输入）、ALTCHA（调用 widget 自己的 `verify()`；本地 ALTCHA v1 PoW 在 `pow/` 中可用，但活页面路径不注入页面）、Friendly Captcha（v2 调 `start()`；v1 需要原生库 `FOXPROFILE_POWSOLVE_LIB` 或 `FOXPROFILE_POW_LIB`，缺库降级为 `captcha-required`）和 CAP（`cap-widget`：优先 `solve()`，否则按坐标点 shadow DOM 里的 trigger）。求解器只触发 widget，绝不写回隐藏 input。hCaptcha、reCAPTCHA、数美和 DuckDuckGo 仍直接返回 `captcha-required`；GeeTest 不是独立的 challenge 类型，本批同样不求解。这些留待后续批次接入。
 
 45 秒预算从 `goto` 结束后才开始，因此慢页面会叠加总耗时。只有这一个动作放宽到 90 秒页面动作超时（其余动作仍是 60 秒）；若仍超出，会以 504 结束，而不是返回 `challenge`。MCP 的 `browser_navigate(profile, url)` 本批尚未暴露 `handle_challenge`。
 

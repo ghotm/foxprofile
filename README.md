@@ -361,17 +361,17 @@ curl "http://127.0.0.1:8000/api/v1/profiles/tiktok-us-02/cookies?format=netscape
 }
 ```
 
-Without the parameter the body is exactly what it was before. `challenge` is present even when nothing was detected (`type: "none"`, `resolution: "ok"`), so a caller only tests one key. `solved` lists page widgets solved on the way (empty in this batch); `reason` carries a short text only when the result is a downgrade, such as `cloudflare-wall`.
+Without the parameter the body is exactly what it was before. `challenge` is present even when nothing was detected (`type: "none"`, `resolution: "ok"`), so a caller only tests one key. `solved` lists page widgets solved on the way; it stays empty for now (a successful solve only shows in `resolution`) and is filled in a later batch. `reason` carries a short text only when the result is a downgrade, such as `cloudflare-wall`.
 
 | `resolution` | Meaning |
 | --- | --- |
 | `ok` | No challenge, or it cleared |
 | `timeout` | The 45-second budget ran out; the request returns this instead of raising |
-| `blocked` | A waiter reported success but the page still shows a wall, or there is no waiter for that type |
+| `blocked` | A waiter or solver reported success but the page still shows a wall, or there is no waiter/solver for that type |
 | `captcha-required` | Needs a person or a solver |
 | `ip-blocked` | The site refused outright; change the IP or proxy |
 
-This batch waits out Cloudflare interstitials, Imperva, Akamai, DDoS-Guard, AWS WAF, DataDome and Anubis. The Cloudflare click needs `click_stealth` on the profile; with it off the wait still runs but no click is attempted. A standalone Turnstile widget, ALTCHA, Friendly Captcha, CAP, hCaptcha, reCAPTCHA, Shumei and DuckDuckGo answer `captcha-required` straight away; GeeTest is not a separate challenge type and is not solved yet either. Solvers for those arrive in a later batch.
+This batch waits out Cloudflare interstitials, Imperva, Akamai, DDoS-Guard, AWS WAF, DataDome and Anubis, and the Cloudflare four-stage click chain needs `click_stealth` on the profile; with it off the wait still runs but no click is attempted. It also drives the page-embedded widgets it can trigger: a standalone Turnstile widget (waits for the token; with `click_stealth` on it clicks at most three times and, like the source, never sends keyboard input), ALTCHA (calls the widget's own `verify()`; the local ALTCHA v1 PoW lives in `pow/` and is never injected into the live page), Friendly Captcha (v2 calls `start()`; v1 needs the native library via `FOXPROFILE_POWSOLVE_LIB` or `FOXPROFILE_POW_LIB` and degrades to `captcha-required` without it) and CAP (`cap-widget`: `solve()` first, otherwise a coordinate click on the shadow-DOM trigger). A solver only triggers the widget and never writes the hidden input. hCaptcha, reCAPTCHA, Shumei and DuckDuckGo still answer `captcha-required` straight away; GeeTest is not a separate challenge type and is not solved yet either. Those arrive in a later batch.
 
 The 45 seconds start after `goto`, so a slow page adds to the total. This action alone gets a 90-second page-action timeout (all other actions keep 60); a request still outliving it ends as a 504 instead of returning a `challenge`. MCP's `browser_navigate(profile, url)` does not expose `handle_challenge` yet.
 

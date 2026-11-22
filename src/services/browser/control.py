@@ -17,10 +17,14 @@ from urllib.parse import unquote, urlparse
 from aiohttp import web
 
 from src.core import config
+from src.core.logging import get_logger
 from src.services.browser import captcha
 from src.services.browser.captcha import SUPPORTED
 from src.services.challenge import Budget
 from src.services.challenge import router as challenge_router
+from src.services.challenge.pow import prewarm as pow_prewarm
+
+logger = get_logger("browser.control")
 
 ALLOWED_SCHEMES = ("http", "https", "about")
 MAX_FULL_PAGE_HEIGHT = 16_384
@@ -410,6 +414,13 @@ async def serve(
         captcha=captcha,
         click_stealth=click_stealth,
     )
+    # 预热 PoW 的 forkserver：首个 ALTCHA/Friendly 本地解不必再付导入整条包链的
+    # 启动成本。prewarm 永不抛异常，这里的兜底只防 executor 本身出问题；预热失败
+    # 不影响任何导航，只让第一次求解慢一点。
+    try:
+        await asyncio.get_running_loop().run_in_executor(None, pow_prewarm)
+    except Exception:
+        logger.warning("PoW forkserver 预热失败，首个本地求解会慢一些", exc_info=True)
     runner = web.AppRunner(build_app(controller, token), access_log=None)
     await runner.setup()
     site = web.TCPSite(runner, "127.0.0.1", 0)

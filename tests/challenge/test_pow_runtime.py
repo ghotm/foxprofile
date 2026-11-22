@@ -171,3 +171,55 @@ def test_crashed_child_is_reported_as_pow_error():
 def test_unpicklable_job_is_reported_as_pow_error():
     with pytest.raises(PowError, match="pickle"):
         run_pow(lambda payload: payload, b"", timeout_ms=1000)
+
+
+# ---------------------------------------------------------------- forkserver 预热
+
+
+def test_prewarm_runs_once_and_is_idempotent(monkeypatch: pytest.MonkeyPatch) -> None:
+    """两次调用只起一次子进程；第二次直接返回。"""
+    from src.services.challenge.pow import runtime
+
+    calls: list[int] = []
+    monkeypatch.setattr(runtime, "_PREWARMED", False)
+
+    def fake_run_pow(job, payload, timeout_ms):
+        calls.append(timeout_ms)
+        return b""
+
+    monkeypatch.setattr(runtime, "run_pow", fake_run_pow)
+
+    runtime.prewarm()
+    runtime.prewarm()
+
+    assert calls == [1000]
+    assert runtime._PREWARMED is True
+
+
+def test_prewarm_swallows_failures_and_does_not_retry(monkeypatch: pytest.MonkeyPatch) -> None:
+    """预热失败只进 debug：不抛异常，也不留个"每次导航都重试"的坑。"""
+    from src.services.challenge.pow import runtime
+
+    calls: list[int] = []
+    monkeypatch.setattr(runtime, "_PREWARMED", False)
+
+    def broken_run_pow(job, payload, timeout_ms):
+        calls.append(timeout_ms)
+        raise OSError("forkserver unavailable")
+
+    monkeypatch.setattr(runtime, "run_pow", broken_run_pow)
+
+    runtime.prewarm()  # 不得抛出
+    runtime.prewarm()
+
+    assert calls == [1000]
+    assert runtime._PREWARMED is True
+
+
+def test_prewarm_really_starts_the_forkserver() -> None:
+    """真跑一次预热的极小任务：子进程能起来，且不抛异常。"""
+    from src.services.challenge.pow import runtime
+
+    runtime.prewarm()
+
+    assert runtime._PREWARMED is True

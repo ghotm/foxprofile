@@ -340,6 +340,48 @@ def test_legacy_click_failure_is_quietly_ignored():
     assert len(page.clicks) == 1
 
 
+# ---------------------------------------------------------------- 硬性条件：run_pow 不在事件循环里
+
+
+def test_v1_local_pow_never_runs_on_the_event_loop(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``run_pow`` 换成"在事件循环线程就抛错"的探针，求解仍能走到 ok。
+
+    这是接线层的硬性验收条件：``solve_friendly_v1`` 内部的 ``run_pow`` 是同步
+    阻塞调用，必须在 executor 里执行；直接留在事件循环上会让整个 API 服务卡住
+    最多约 3 秒。
+    """
+    import json
+
+    from src.services.challenge.pow import friendly as pow_friendly
+
+    calls: list[threading.Thread] = []
+    # 解出来是 2 条 × 8 字节（``PUZZLE[14] == 2``）。
+    solutions = "00" * 16
+
+    def probe(job, payload, timeout_ms):
+        if threading.current_thread() is threading.main_thread():
+            raise AssertionError("run_pow 在事件循环线程上被调用")
+        calls.append(threading.current_thread())
+        return json.dumps({"solutions": solutions}).encode("utf-8")
+
+    monkeypatch.setattr(pow_friendly, "run_pow", probe)
+    # 绕过原生库探测：本用例只关心 run_pow 的调用线程。
+    monkeypatch.setattr(pow_friendly, "_library_path", lambda: "/nonexistent/libpowsolve.so")
+
+    page = _FakePage(
+        [
+            _state(legacy=True, puzzle=PUZZLE_ATTR),
+            _state(legacy=True, puzzle=PUZZLE_ATTR, verified=True),
+        ]
+    )
+
+    assert run(solve_friendly(page, Budget(500), poll_ms=1)) == "ok"
+    assert len(calls) == 1
+    assert calls[0] is not threading.main_thread()
+    # 源不写回 DOM：本地解只用来证明协议完整，真正的 token 由 widget 自己生成。
+    assert [click.selector for click in page.clicks] == [".frc-captcha .frc-button"]
+
+
 # ---------------------------------------------------------------- 状态探针契约
 
 
