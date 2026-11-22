@@ -292,12 +292,14 @@ async def check_profile_ip(name: str) -> dict:
 @mcp.tool(annotations=_READ)
 async def browser_get_ws(profile: str) -> dict:
     """Get the profile's WebSocket browser-session endpoint: {"name","url","locked"}.
-    Connect your own Playwright/CDP client to `url`. 404 when the profile does not
-    exist, its browser is not running, or it was launched without novnc. `locked` is
-    true while the profile is explicitly locked (browser_ws_lock) or an external
-    WebSocket client is still connected; it does not prevent other clients from
-    connecting. Close with the client's disconnect (or leave its context manager),
-    never with close()."""
+    Connect your own Playwright client to `url` with firefox.connect(url) — the session
+    speaks the Firefox/Juggler protocol, not CDP. Needs the Camoufox engine, a running
+    browser and FOXPROFILE_WS_MODE=1; the novnc switch is not involved. 404 when the
+    profile does not exist or its browser is not running. `locked` is true while the
+    profile is explicitly locked (browser_ws_lock) or an external WebSocket client is
+    still connected; it does not prevent other clients from connecting.
+    Close with the client's disconnect (or leave its context manager), never with
+    close()."""
     return await _arequest("GET", f"/browser/{_quote(profile)}/ws")
 
 
