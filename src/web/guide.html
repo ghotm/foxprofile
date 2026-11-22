@@ -1,0 +1,452 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>FoxProfile · 文档</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Cpath fill='%23D9481A' d='M256 190H200L104 64 82 262 256 456Z'/%3E%3Cpath fill='%23FF6B2C' d='M256 190h56l96-126 22 198-174 194Z'/%3E%3Cpath fill='%23FFF4EC' d='M82 262l114 38 60 156ZM430 262l-114 38-60 156Z'/%3E%3C/svg%3E">
+<style>
+/* 与面板同一套纸墨变量；本页不依赖任何外部字体或脚本。 */
+@font-face { font-family: "Be Vietnam Pro"; src: url("/assets/fonts/BeVietnamPro-Regular.ttf") format("truetype"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "Be Vietnam Pro"; src: url("/assets/fonts/BeVietnamPro-Medium.ttf") format("truetype"); font-weight: 500; font-display: swap; }
+@font-face { font-family: "Be Vietnam Pro"; src: url("/assets/fonts/BeVietnamPro-SemiBold.ttf") format("truetype"); font-weight: 600; font-display: swap; }
+@font-face { font-family: "Be Vietnam Pro"; src: url("/assets/fonts/BeVietnamPro-Bold.ttf") format("truetype"); font-weight: 700; font-display: swap; }
+@font-face { font-family: "JetBrains Mono"; src: url("/assets/fonts/JetBrainsMono.ttf") format("truetype"); font-weight: 100 800; font-display: swap; }
+
+:root {
+  --paper: #F3F4EF; --paper-raised: #FBFBF8; --paper-sunk: #E9ECE4; --rule: #D5DACF; --rule-strong: #BCC3B6;
+  --ink: #1E2422; --ink-2: #48514C; --ink-3: #66706A;
+  --cover: #17332E; --cover-deep: #102622; --cover-line: #21433C; --cover-ink: #E8EFEA; --cover-muted: #A3BAB0;
+  --act: #C2510F; --act-hover: #A84408; --act-soft: #F6E3D6;
+  --live: #5B3FA8; --live-tint: #EFECF6; --ok: #1F7A50; --err: #B42330; --err-tint: #F7E7E8; --warn: #8A5A00; --warn-tint: #F6EEDB;
+  --ui: "Be Vietnam Pro", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --data: "JetBrains Mono", ui-monospace, "SF Mono", Consolas, monospace;
+  --radius: 10px;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body { display: flex; flex-direction: column; background: var(--paper); color: var(--ink); font: 400 14px/1.6 var(--ui); -webkit-font-smoothing: antialiased; }
+::selection { background: var(--cover); color: var(--cover-ink); }
+* { scrollbar-width: thin; scrollbar-color: var(--rule-strong) transparent; }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { background: var(--rule-strong); border-radius: 10px; border: 2px solid var(--paper); }
+a { color: var(--act); text-underline-offset: 3px; }
+code, pre, .mono { font-family: var(--data); }
+:focus-visible { outline: 2px solid var(--act); outline-offset: 2px; }
+
+header.top { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; padding: 14px 24px; background: var(--cover); color: var(--cover-ink); }
+header.top .brand { display: flex; align-items: center; gap: 10px; text-decoration: none; color: inherit; }
+header.top .brand svg { width: 30px; height: 30px; flex: none; }
+header.top .brand b { display: block; font-size: 16px; letter-spacing: -.01em; }
+header.top .brand span { display: block; font-size: 11.5px; color: var(--cover-muted); }
+.tabs { display: flex; gap: 4px; margin-left: auto; flex-wrap: wrap; }
+.tabs button { height: 34px; padding: 0 16px; border: 1px solid transparent; border-radius: 7px; background: transparent; color: var(--cover-muted); cursor: pointer; font: 500 13.5px var(--ui); }
+.tabs button:hover { background: var(--cover-deep); }
+.tabs button.active { background: var(--cover-ink); border-color: var(--cover-ink); color: var(--cover); font-weight: 600; }
+
+main { flex: 1; min-height: 0; display: flex; }
+main > section { display: none; flex: 1; min-height: 0; min-width: 0; }
+main > section.active { display: flex; }
+#tab-api { padding: 0; }
+#tab-api iframe { flex: 1; width: 100%; height: 100%; border: 0; background: #fff; }
+.doc { width: min(1120px, 100%); overflow: auto; padding: 28px 30px 64px; }
+.doc h1 { margin: 0 0 6px; font-size: 25px; letter-spacing: -.02em; line-height: 1.2; }
+.doc .lead { margin: 0 0 22px; color: var(--ink-2); max-width: 78ch; }
+.doc h2 { margin: 32px 0 10px; font-size: 18px; letter-spacing: -.01em; }
+.doc h3 { margin: 22px 0 8px; font-size: 15px; }
+.doc p { margin: 8px 0; max-width: 92ch; }
+.doc ul { margin: 8px 0; padding-left: 22px; }
+.doc li { margin: 4px 0; }
+.card { background: var(--paper-raised); border: 1px solid var(--rule); border-radius: var(--radius); padding: 16px 18px; margin: 12px 0; }
+.note { display: flex; gap: 9px; align-items: flex-start; margin: 12px 0; padding: 11px 13px; border-radius: 8px; font-size: 13px; background: var(--warn-tint); color: #5E3E00; }
+.note.calm { background: var(--paper-sunk); color: var(--ink-2); }
+.note .mark { font-weight: 700; line-height: 1.4; }
+pre.code { margin: 8px 0 0; padding: 13px 15px; border-radius: 8px; background: var(--cover-deep); color: #DDE8E3; font: 12px/1.6 var(--data); white-space: pre-wrap; word-break: break-word; overflow: auto; }
+code.inline { padding: 1.5px 5px; border-radius: 5px; background: var(--paper-sunk); color: var(--ink); font-size: 12.5px; }
+.table-wrap { overflow-x: auto; border: 1px solid var(--rule); border-radius: var(--radius); background: var(--paper-raised); margin: 10px 0 18px; }
+table { border-collapse: collapse; width: 100%; min-width: 720px; font-size: 13px; }
+th, td { padding: 9px 12px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--rule); }
+th { background: var(--paper-sunk); font-size: 12px; font-weight: 600; color: var(--ink-2); white-space: nowrap; }
+tbody tr:last-child td { border-bottom: 0; }
+td code { font-size: 12px; white-space: nowrap; color: var(--live); }
+.pill { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 11.5px; font-weight: 600; background: var(--paper-sunk); color: var(--ink-2); white-space: nowrap; }
+.pill.ok { background: #E4F2EA; color: var(--ok); }
+.pill.warn { background: var(--warn-tint); color: var(--warn); }
+.pill.err { background: var(--err-tint); color: var(--err); }
+.step { margin: 18px 0 4px; font-weight: 600; }
+.muted { color: var(--ink-3); }
+.kv { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; font-size: 13px; }
+.kv b { font-weight: 600; }
+.foot { margin-top: 34px; padding-top: 14px; border-top: 1px solid var(--rule); color: var(--ink-3); font-size: 12.5px; }
+@media (max-width: 720px) {
+  header.top { padding: 12px 16px; }
+  .tabs { margin-left: 0; width: 100%; }
+  .doc { padding: 20px 16px 48px; }
+}
+</style>
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="/" title="返回面板">
+    <svg viewBox="0 0 512 512" aria-hidden="true"><path fill="#D9481A" d="M256 190H200L104 64 82 262 256 456Z"/><path fill="#FF6B2C" d="M256 190h56l96-126 22 198-174 194Z"/><path fill="#FFF4EC" d="M82 262l114 38 60 156ZM430 262l-114 38-60 156Z"/></svg>
+    <span><b>FoxProfile</b><span>文档与接入指南</span></span>
+  </a>
+  <nav class="tabs" role="tablist" aria-label="文档页签">
+    <button type="button" role="tab" data-tab="api" aria-selected="true" class="active">API</button>
+    <button type="button" role="tab" data-tab="mcp" aria-selected="false">MCP</button>
+    <button type="button" role="tab" data-tab="ws" aria-selected="false">WS</button>
+    <button type="button" role="tab" data-tab="captcha" aria-selected="false">验证码</button>
+  </nav>
+</header>
+
+<main>
+  <!-- API：直接嵌 FastAPI 自带的 Swagger UI，不重写文档。 -->
+  <section id="tab-api" class="active" role="tabpanel" aria-label="API">
+    <iframe src="/docs" title="FoxProfile API 文档"></iframe>
+  </section>
+
+  <section id="tab-mcp" role="tabpanel" aria-label="MCP">
+    <div class="doc">
+      <h1>通过 MCP 连接 AI agent</h1>
+      <p class="lead">FoxProfile 自带一个 MCP server，让 Claude Code、Claude Desktop、Cursor、VS Code 等客户端直接管理 profile、浏览网页并读取内容。</p>
+
+      <div class="note calm"><span class="mark">定位</span><span>MCP 是 REST 的薄客户端：每个工具都转成一次 <code class="inline">/api/v1</code> 调用。新能力先有 REST 路由，才会出现在 MCP 里；反过来，REST 永远比 MCP 全。</span></div>
+
+      <h2>两种接入方式</h2>
+      <p><b>stdio（本地进程）</b>：客户端启动 <code class="inline">foxprofile_mcp.py</code>，由它回调本机 API。适合桌面客户端，也是最省事的路径。</p>
+      <pre class="code">{
+  "mcpServers": {
+    "foxprofile": {
+      "command": "python",
+      "args": ["/path/to/foxprofile/foxprofile_mcp.py"],
+      "env": {
+        "FOXPROFILE_URL": "http://127.0.0.1:8000",
+        "FOXPROFILE_API_TOKEN": "&lt;FOXPROFILE_API_TOKEN&gt;"
+      }
+    }
+  }
+}</pre>
+      <p class="muted">Windows 上把 <code class="inline">command</code> 换成 <code class="inline">python</code> 的绝对路径（或 <code class="inline">py</code>）。没有设 token 的本地服务可以省略 <code class="inline">FOXPROFILE_API_TOKEN</code>。</p>
+
+      <p><b>Streamable HTTP</b>：服务端进程自己暴露 <code class="inline">/mcp</code>，远程客户端只填 URL 和 token。适合 VPS 或不想装本地 Python 的机器。</p>
+      <pre class="code">{
+  "mcpServers": {
+    "foxprofile": {
+      "type": "http",
+      "url": "http://127.0.0.1:8000/mcp",
+      "headers": { "Authorization": "Bearer &lt;FOXPROFILE_API_TOKEN&gt;" }
+    }
+  }
+}</pre>
+
+      <h2>鉴权</h2>
+      <p>REST 与 <code class="inline">/mcp</code> 使用同一个 API token（<code class="inline">FOXPROFILE_API_TOKEN</code>）：</p>
+      <ul>
+        <li>请求头 <code class="inline">Authorization: Bearer &lt;token&gt;</code>；REST 还接受 <code class="inline">X-API-Key: &lt;token&gt;</code>。</li>
+        <li><b>不支持把 token 放在 query 参数里</b>：<code class="inline">/mcp</code> 的实现只读 <code class="inline">authorization</code> 与 <code class="inline">x-api-key</code> 两个头。</li>
+        <li>没有设置 token 时服务只接受本机连接（LocalOnlyGuard 防 CSRF / DNS rebinding）。</li>
+      </ul>
+
+      <h2>工具清单</h2>
+      <p class="muted">与 <code class="inline">src/mcp_server/server.py</code> 的 <code class="inline">@mcp.tool</code> 一一对应，共 35 个。参数列只列关键项；页面与 WS 工具的第一个参数都是 <code class="inline">profile</code>。</p>
+
+      <h3>Profile 管理</h3>
+      <div class="table-wrap"><table>
+        <thead><tr><th>工具</th><th>参数</th><th>作用</th></tr></thead>
+        <tbody>
+          <tr><td><code>list_profiles</code></td><td>—</td><td>列出所有 profile（proxy、OS、是否运行中）</td></tr>
+          <tr><td><code>get_profile</code></td><td><code>name</code></td><td>读取单个 profile 的详情</td></tr>
+          <tr><td><code>create_profile</code></td><td><code>name</code>, <code>os_type</code>, <code>proxy</code>, <code>timezone</code>, <code>locale</code>, <code>engine</code>, <code>novnc</code>, <code>captcha</code>, <code>click_stealth</code></td><td>创建 profile</td></tr>
+          <tr><td><code>update_profile</code></td><td><code>name</code>, <code>new_name</code>, <code>proxy</code>, <code>os_type</code>, <code>timezone</code>, <code>locale</code>, <code>novnc</code>, <code>captcha</code>, <code>click_stealth</code></td><td>改名或修改 proxy / OS / 时区 / 语言 / 开关</td></tr>
+          <tr><td><code>delete_profile</code></td><td><code>name</code></td><td>永久删除 profile 的数据目录与 fingerprint</td></tr>
+          <tr><td><code>launch_profile</code></td><td><code>name</code></td><td>启动浏览器并等到 ready</td></tr>
+          <tr><td><code>stop_profile</code></td><td><code>name</code></td><td>关闭浏览器</td></tr>
+          <tr><td><code>running_profiles</code></td><td>—</td><td>当前已启动的 profile 名</td></tr>
+          <tr><td><code>export_cookies</code></td><td><code>name</code>, <code>format</code></td><td>导出 Cookie-Editor JSON 或 Netscape cookies.txt（需停止）</td></tr>
+          <tr><td><code>import_cookies</code></td><td><code>name</code>, <code>content</code></td><td>导入两种格式的 cookie（需停止）</td></tr>
+          <tr><td><code>get_fingerprint</code></td><td><code>name</code></td><td>查看 platform / 屏幕 / CPU 核数</td></tr>
+          <tr><td><code>reset_fingerprint</code></td><td><code>name</code></td><td>丢弃 fingerprint，下次启动换设备（需停止）</td></tr>
+          <tr><td><code>check_proxy</code></td><td><code>proxy</code></td><td>测试 proxy 并报告出口 IP</td></tr>
+          <tr><td><code>check_profile_ip</code></td><td><code>name</code></td><td>用 Cloudflare / ipinfo / ip-api 交叉核对出口 IP 与时区、语言、机房标记</td></tr>
+        </tbody>
+      </table></div>
+
+      <h3>WebSocket 会话</h3>
+      <div class="table-wrap"><table>
+        <thead><tr><th>工具</th><th>参数</th><th>作用</th></tr></thead>
+        <tbody>
+          <tr><td><code>browser_get_ws</code></td><td><code>profile</code></td><td>返回 <code>{"name","url","locked"}</code>，url 是可直接连接的 Juggler 入口</td></tr>
+          <tr><td><code>browser_ws_lock</code></td><td><code>profile</code></td><td>显式加锁：REST / MCP 的页面动作返回 409</td></tr>
+          <tr><td><code>browser_ws_unlock</code></td><td><code>profile</code></td><td>释放显式锁（外部客户端仍连着时 locked 仍为 true）</td></tr>
+          <tr><td><code>browser_export_ws_state</code></td><td><code>profile</code></td><td>导出运行中会话的 storage state（cookies + localStorage）</td></tr>
+        </tbody>
+      </table></div>
+
+      <h3>页面操作</h3>
+      <div class="table-wrap"><table>
+        <thead><tr><th>工具</th><th>参数</th><th>作用</th></tr></thead>
+        <tbody>
+          <tr><td><code>browser_navigate</code></td><td><code>url</code>, <code>handle_challenge</code></td><td>在活动标签打开 URL；<code>handle_challenge=true</code> 会等挑战结束</td></tr>
+          <tr><td><code>browser_back</code></td><td>—</td><td>后退</td></tr>
+          <tr><td><code>browser_snapshot</code></td><td><code>max_chars</code></td><td>可访问性快照（role / name / 文本），用来选 selector</td></tr>
+          <tr><td><code>browser_get_text</code></td><td><code>selector</code>, <code>max_chars</code></td><td>取元素可见文本，默认整页 body</td></tr>
+          <tr><td><code>browser_click</code></td><td><code>selector</code>, <code>timeout_ms</code></td><td>点击第一个匹配元素（CSS / text= / role=）</td></tr>
+          <tr><td><code>browser_type</code></td><td><code>selector</code>, <code>text</code>, <code>submit</code>, <code>clear</code></td><td>输入文本；<code>submit</code> 回车，<code>clear=false</code> 追加</td></tr>
+          <tr><td><code>browser_press</code></td><td><code>key</code>, <code>selector</code></td><td>按键，可指定元素</td></tr>
+          <tr><td><code>browser_click_at</code></td><td><code>x</code>, <code>y</code></td><td>按视口坐标点击（取自非 full-page 截图）</td></tr>
+          <tr><td><code>browser_detect_captcha</code></td><td>—</td><td>检测活动页的验证码类型</td></tr>
+          <tr><td><code>browser_solve_captcha</code></td><td><code>kind</code></td><td>用 profile 的 captcha 开关与 2Captcha key 求解</td></tr>
+          <tr><td><code>browser_wait_for</code></td><td><code>selector</code>, <code>timeout_ms</code></td><td>等元素出现</td></tr>
+          <tr><td><code>browser_screenshot</code></td><td><code>full_page</code></td><td>截图（PNG 图像返回给模型）</td></tr>
+          <tr><td><code>browser_evaluate</code></td><td><code>script</code></td><td>执行 JavaScript 并返回 JSON 结果</td></tr>
+          <tr><td><code>browser_tabs</code></td><td>—</td><td>列出标签页与当前活动项</td></tr>
+          <tr><td><code>browser_tab_new</code></td><td><code>url</code></td><td>新标签页并切过去</td></tr>
+          <tr><td><code>browser_tab_select</code></td><td><code>index</code></td><td>切换活动标签页</td></tr>
+          <tr><td><code>browser_tab_close</code></td><td><code>index</code></td><td>关闭标签页；最后一个不能关，用 <code>stop_profile</code></td></tr>
+        </tbody>
+      </table></div>
+
+      <div class="foot">连接配置也可以在面板侧栏的「连接 AI」里生成；那里会按客户端给出可复制的片段。</div>
+    </div>
+  </section>
+
+  <section id="tab-ws" role="tabpanel" aria-label="WS">
+    <div class="doc">
+      <h1>通过 WebSocket 连接浏览器</h1>
+      <p class="lead">每个运行中的 Camoufox profile 都能暴露一个 Playwright 可直接连接的 Juggler 入口。你的脚本和面板、MCP 共用同一个浏览器 context，因此共享 cookie、localStorage 与登录态，指纹也完全一致。</p>
+
+      <h2>URL 形态</h2>
+      <pre class="code">ws://&lt;host&gt;:9300/p/&lt;url-encoded-profile-name&gt;?token=&lt;FOXPROFILE_API_TOKEN&gt;</pre>
+      <p>端口取服务端的 <code class="inline">FOXPROFILE_WS_PORT</code>（默认 <code class="inline">9300</code>）。profile 名与 token 都做了 URL 转义。</p>
+
+      <h2>前提</h2>
+      <ul>
+        <li>profile 的 engine 必须是 <b>Camoufox</b>；Chrome 引擎会返回明确的错误。</li>
+        <li>profile 必须已经启动（<code class="inline">/browser/{name}/ws</code> 在未运行时返回 404）。</li>
+        <li>服务端要以 <code class="inline">FOXPROFILE_WS_MODE=1</code> 运行。WS 入口由单端口守门代理注册；没开时同样返回 404，而不是给一个连不上的地址。</li>
+        <li>浏览器与客户端都要能到达那个端口；放在反向代理后面时记得放行 WebSocket 升级。</li>
+      </ul>
+      <div class="note calm"><span class="mark">提示</span><span><code class="inline">novnc</code> 是实时画面开关，和 WS 入口无关：不打开 noVNC 也能连 WS。</span></div>
+
+      <h2>获取地址</h2>
+      <p>面板目前没有一键复制 WS 地址的按钮，用下面任一种方式拿：</p>
+      <ul>
+        <li>MCP 工具 <code class="inline">browser_get_ws(profile)</code>，返回 <code class="inline">{"name","url","locked"}</code>。</li>
+        <li>REST：<code class="inline">GET /api/v1/browser/{name}/ws</code>，头带 <code class="inline">Authorization: Bearer &lt;token&gt;</code>。</li>
+        <li>响应里的 <code class="inline">locked</code> 是合并值：显式锁或仍有外部客户端连接时为 true。</li>
+      </ul>
+
+      <h2>Playwright 片段</h2>
+      <p>Camoufox / Firefox 走 Juggler 通道，用 <code class="inline">p.firefox.connect()</code>；<b>不是</b> <code class="inline">connect_over_cdp</code>。</p>
+      <pre class="code">from playwright.sync_api import sync_playwright
+
+WS = "ws://127.0.0.1:9300/p/shop-facebook-01?token=&lt;FOXPROFILE_API_TOKEN&gt;"
+with sync_playwright() as p:
+    browser = p.firefox.connect(WS)
+    page = browser.contexts[0].pages[0]   # 复用已有 tab
+    page.goto("https://example.com")
+    print(page.title())
+    browser.close()   # 只断传输，不关闭浏览器</pre>
+      <div class="note"><span class="mark">注意</span><span><code class="inline">browser.close()</code> 由守门代理在本地伪造成功：客户端看到干净关闭，共享浏览器继续运行，断开的是你的传输通道。要真正结束会话，用 <code class="inline">stop_profile</code> 或 <code class="inline">POST /api/v1/browser/{name}/stop</code>。</span></div>
+
+      <h2>锁与 409</h2>
+      <p>两套客户端同时操作一个浏览器会互相抢焦点、抢标签页，所以有显式锁：</p>
+      <ul>
+        <li>加锁：MCP <code class="inline">browser_ws_lock</code> 或 <code class="inline">POST /api/v1/browser/{name}/ws-lock</code>。</li>
+        <li>解锁：MCP <code class="inline">browser_ws_unlock</code> 或 <code class="inline">DELETE /api/v1/browser/{name}/ws-lock</code>。</li>
+        <li>锁定期间（或外部客户端仍连着时），REST 与 MCP 的页面动作返回 <b>409 <code class="inline">profile_busy</code></b>，避免两套客户端抢同一个浏览器。</li>
+        <li>断开只释放通道；显式锁要自己解。解锁后若外部客户端仍连着，<code class="inline">locked</code> 依然是 true。</li>
+      </ul>
+
+      <h2>多客户端共享同一个 context</h2>
+      <ul>
+        <li>所有连接看到同一组标签页、cookie 与 localStorage；一个客户端导航，另一个客户端的 <code class="inline">pages[0]</code> 也会跟着变。</li>
+        <li>不要创建新的 context / 浏览器级 page，也不要关 context：守门代理会拦截 <code class="inline">browser.newContext</code> / <code class="inline">browser.newPage</code> / <code class="inline">context.close</code> 并返回 <code class="inline">ProfileBusyError</code>，因为它们会把会话从其他客户端脚下抽走。复用 <code class="inline">browser.contexts[0]</code> 里已有的标签页。</li>
+        <li>不要关闭最后一个标签页：共享上下文会随之结束，runner 也会停止。</li>
+        <li>需要独占时先加锁，脚本结束再解锁；需要完全隔离就为任务单独建一个 profile。</li>
+        <li>没有活动（无 WS 客户端、无 noVNC 观看、无 REST 调用）超过空闲释放时间，浏览器会被自动收回；长任务请保持连接或调高空闲时间。</li>
+      </ul>
+
+      <h2>断开语义</h2>
+      <p>断开传输不会停止浏览器，也不会丢 cookie：profile 的数据仍在磁盘上，下次启动继续用。要真正结束会话，调用 <code class="inline">POST /api/v1/browser/{name}/stop</code> 或 MCP <code class="inline">stop_profile</code>。</p>
+    </div>
+  </section>
+
+  <section id="tab-captcha" role="tabpanel" aria-label="验证码">
+    <div class="doc">
+      <h1>验证码与挑战支持范围</h1>
+      <p class="lead">挑战层只在 <code class="inline">handle_challenge=true</code> 时介入：检测 → 等待器或求解器 → 终态复核。它没有任何独立开关，也不需要打开 profile 的 <code class="inline">captcha</code> 开关（那是另一条 playwright-captcha 通道）。</p>
+
+      <div class="note calm"><span class="mark">先看结论</span><span>成功与否只看 <code class="inline">challenge.resolution</code>；<code class="inline">challenge.solved</code> 目前<b>恒为空数组</b>，不要拿它判断是否解出。GeeTest 没有自己的 <code class="inline">ChallengeType</code>，命中时 <code class="inline">type</code> 仍是 <code class="inline">none</code>，只能看 <code class="inline">resolution</code>。</span></div>
+
+      <h3>resolution 取值</h3>
+      <div class="table-wrap"><table>
+        <thead><tr><th>值</th><th>含义</th><th>调用方怎么办</th></tr></thead>
+        <tbody>
+          <tr><td><code>ok</code></td><td>没有挑战，或已经过去</td><td>正常抓内容</td></tr>
+          <tr><td><code>timeout</code></td><td>45 秒挑战预算用尽</td><td>可重试；仍超时换 IP 或加预算</td></tr>
+          <tr><td><code>blocked</code></td><td>处理器说过了，但终态复核仍是墙；或该类型没有处理器</td><td>换 IP / profile，不要盲目重试</td></tr>
+          <tr><td><code>captcha-required</code></td><td>需要人工或付费求解器</td><td>交给人工、playwright-captcha 或外部服务</td></tr>
+          <tr><td><code>ip-blocked</code></td><td>站点直接拒绝</td><td>换出口 IP 或 proxy</td></tr>
+        </tbody>
+      </table></div>
+
+      <h2>一、自动求解（页面内 widget，代码里有求解器）</h2>
+      <p class="muted">分组依据：<code class="inline">router.DEFAULT_SOLVERS</code> 与 <code class="inline">solvers/embedded.py</code> 的 <code class="inline">EMBEDDED_SOLVERS</code>。求解器只触发 widget 自己的 JS，不写回隐藏字段。</p>
+      <div class="table-wrap"><table>
+        <thead><tr><th>类型</th><th>站点族</th><th>前置条件 / 开关</th><th>成功判据</th><th>已知限制</th></tr></thead>
+        <tbody>
+          <tr>
+            <td><code>cloudflare-turnstile</code></td><td>Cloudflare Turnstile 独立 widget</td>
+            <td><code>handle_challenge=true</code>；允许点击需 <code>click_stealth</code> 且 <code>captcha=false</code></td>
+            <td>隐藏 input <code>[name=cf-turnstile-response]</code> 值长度 &gt; 10，或 <code>turnstile.getResponse()</code> 长度 &gt; 10，或 token 节点被消费后消失</td>
+            <td>勾选态不算通过；最多点 3 次且从不发键盘；token 节点被回调消费时只能靠“节点消失”这个宽容证据</td>
+          </tr>
+          <tr>
+            <td><code>altcha</code></td><td>ALTCHA（自托管 PoW widget）</td>
+            <td><code>handle_challenge=true</code>；无需额外开关</td>
+            <td><code>input[name^=altcha]</code> 值长度 &gt; 20，或 widget <code>getState()</code> 返回 <code>verified</code>（缺 <code>getState()</code> 时看 <code>state</code> / <code>data-state</code> 属性）</td>
+            <td>只调 <code>verify()</code>，不点 legacy checkbox；没有可调用入口就 <code>captcha-required</code>；widget 在 iframe 内时页面探针找不到它，降级为 <code>captcha-required</code></td>
+          </tr>
+          <tr>
+            <td><code>friendly-captcha</code></td><td>Friendly Captcha</td>
+            <td><code>handle_challenge=true</code>；v1 需要原生库 <code>libpowsolve.so</code>（<code>FOXPROFILE_POW_LIB</code>）</td>
+            <td>隐藏 input <code>frc-captcha-solution</code> / <code>frc-captcha-response</code> 长度 &gt; 20 且不以 <code>.</code> 开头（排除未激活哨兵值），或 <code>getState()==="completed"</code> 且 response 合格</td>
+            <td>v2 只调一次 <code>start()</code>，v1 只点 <code>.frc-button</code>；缺原生库时 v1 很快降级 <code>captcha-required</code>；iframe 内的 widget 不处理</td>
+          </tr>
+          <tr>
+            <td><code>cap</code></td><td>Cap.js / <code>cap-widget</code></td>
+            <td><code>handle_challenge=true</code>；无需额外开关</td>
+            <td><code>el.tokenValue</code> 或隐藏字段（默认 <code>cap-token</code>）非空；多个 widget 串行处理</td>
+            <td>优先 <code>solve()</code>，否则点 shadow DOM 的 trigger；不重试，异常只当没解；已隐藏但仍有 token 的 widget 也算成功</td>
+          </tr>
+          <tr>
+            <td><code>shumei</code></td><td>数美（Shumei）点选</td>
+            <td><code>handle_challenge=true</code>；无需额外开关</td>
+            <td>状态里 <code>verified</code> 为真且弹窗可见；最多 3 轮</td>
+            <td><b>只支持 <code>mode-spatial_select</code></b>，且提示语必须是「单一颜色、取最小面积」；其它题型（slide / select / icon_select / seq_select）直接放弃；iframe 内不支持</td>
+          </tr>
+          <tr>
+            <td><span class="pill">无独立类型</span> GeeTest</td><td>极验滑块</td>
+            <td><code>handle_challenge=true</code>；HTML 预筛命中 <code>geetest|gt_container|initGeetest</code> 才会碰页面</td>
+            <td>widget 自己显示成功（<code>verified</code>），或进入终态复核后页面不再是墙</td>
+            <td><b>只支持 v4 滑块</b>且限主文档，iframe 内不支持；点选、图标点选、无感模式都不支持；图像识别用 NCC 匹配缺口</td>
+          </tr>
+        </tbody>
+      </table></div>
+
+      <h2>二、只等待通过（等 cookie / token / 页面跳转）</h2>
+      <p class="muted">分组依据：<code class="inline">router.DEFAULT_WAITERS</code>。这些等待器不求解，只轮询站点自己下发的通过证据，必要时重导航复核。</p>
+      <div class="table-wrap"><table>
+        <thead><tr><th>类型</th><th>站点族</th><th>前置条件</th><th>成功判据</th><th>已知限制</th></tr></thead>
+        <tbody>
+          <tr>
+            <td><code>cloudflare-interstitial</code></td><td>Cloudflare 间歇页（整页 Just a moment）</td>
+            <td><code>handle_challenge=true</code>；点击需 <code>click_stealth</code>；<code>captcha=false</code></td>
+            <td>连续两次“非挑战且 HTML 非空”；出现 <code>cf_clearance</code> 后宽限期重导航一次，仍是挑战页 → <code>ip-blocked</code></td>
+            <td><b>机房 IP 打间歇页基本必 <code>timeout</code>，需要住宅 / 移动 IP</b>；CF 错误页（1020 / 1015）直接 <code>ip-blocked</code>；内置点击链是四段递进（shadow checkbox → 帧内选择器 → 坐标 → 键盘），只点不等于通过</td>
+          </tr>
+          <tr>
+            <td><code>imperva</code></td><td>Imperva / Incapsula</td>
+            <td><code>handle_challenge=true</code></td>
+            <td><code>reese84</code> 或旧版 <code>___utmvc</code> 生效后重导航，页面不再是墙</td>
+            <td>另有 TLS/JA3 与行为检测；拿到 sensor cookie 不等于一定放行</td>
+          </tr>
+          <tr>
+            <td><code>akamai</code></td><td>Akamai Bot Manager</td>
+            <td><code>handle_challenge=true</code></td>
+            <td><code>_abck</code> 第二段不为 <code>-1</code>；约 6 秒后重导航复核</td>
+            <td>不含源实现的 <code>pressAndHold</code> 与鼠标轨迹模拟，行为评分可能仍不过</td>
+          </tr>
+          <tr>
+            <td><code>ddos-guard</code></td><td>DDoS-Guard</td>
+            <td><code>handle_challenge=true</code></td>
+            <td><code>__ddg2_</code> / <code>__ddg5_</code> clearance；宽限 8 秒，最多重导航 2 次</td>
+            <td>仍停在挑战页 → <code>ip-blocked</code>；重导航有最小间隔，避免把 clearance 自己打掉</td>
+          </tr>
+          <tr>
+            <td><code>aws-waf</code></td><td>AWS WAF</td>
+            <td><code>handle_challenge=true</code></td>
+            <td><code>aws-waf-token</code> 出现新值，且连续两次非挑战页</td>
+            <td>拦截页本身也会下发 token，所以只看“值变化”；有 token 仍是墙 → <code>ip-blocked</code>；CAPTCHA 形态（音频/图像题）直接 <code>captcha-required</code></td>
+          </tr>
+          <tr>
+            <td><code>datadome</code></td><td>DataDome Device Check</td>
+            <td><code>handle_challenge=true</code></td>
+            <td><code>datadome</code> cookie 值变化且连续两次无墙</td>
+            <td>滑块形态 → <code>captcha-required</code>；<code>t=bv</code> 硬封 → <code>ip-blocked</code></td>
+          </tr>
+          <tr>
+            <td><code>anubis</code></td><td>Anubis 反爬</td>
+            <td><code>handle_challenge=true</code></td>
+            <td>页面自己的 JS 算完 PoW；连续两次 URL 相同、不再处于验证页且能看到目标内容</td>
+            <td><code>about:neterror</code> / <code>about:certerror</code> 与 DENY 页（含 <code>reject.webp</code>）立即 <code>blocked</code></td>
+          </tr>
+        </tbody>
+      </table></div>
+
+      <h2>三、只检测、返回 captcha-required（页面内 widget，无求解器）</h2>
+      <p class="muted">分组依据：<code class="inline">router.PAGE_CAPTCHA_TYPES</code>。等下去只会烧光预算，所以 router 直接返回终态。</p>
+      <div class="table-wrap"><table>
+        <thead><tr><th>类型</th><th>站点族</th><th>前置条件</th><th>成功判据</th><th>已知限制</th></tr></thead>
+        <tbody>
+          <tr><td><code>hcaptcha</code></td><td>hCaptcha widget</td><td><code>handle_challenge=true</code></td><td>不由本层处理，恒 <code>captcha-required</code></td><td>需要人工或付费求解器；内置层只检测</td></tr>
+          <tr><td><code>recaptcha</code></td><td>reCAPTCHA v2 / v3</td><td><code>handle_challenge=true</code></td><td>不由本层处理，恒 <code>captcha-required</code></td><td>需要人工或付费求解器；可改用 profile 的 <code>captcha</code> 通道</td></tr>
+          <tr><td><code>duckduckgo</code></td><td>DuckDuckGo 异常页</td><td><code>handle_challenge=true</code></td><td>不由本层处理，恒 <code>captcha-required</code></td><td>源项目同样只做检测；建议换搜索入口或降低请求频率</td></tr>
+          <tr><td><code>none</code></td><td>—（没有检测到挑战）</td><td>—</td><td>直接 <code>ok</code>；若 HTML 命中 GeeTest 标记则转 embedded 通道</td><td>GeeTest 走这里，<code>type</code> 仍是 <code>none</code>，看 <code>resolution</code></td></tr>
+        </tbody>
+      </table></div>
+
+      <h2>另一条通道：profile 的 captcha 开关（playwright-captcha）</h2>
+      <p>profile 打开 <code class="inline">captcha</code> 后，浏览器启动会注入 playwright-captcha 插件，并提供 <code class="inline">browser_detect_captcha</code> / <code class="inline">browser_solve_captcha</code>（REST 对应 <code class="inline">/page/detect-captcha</code>、<code class="inline">/page/solve-captcha</code>）。这是与内置挑战层<b>并列</b>的另一条通道：</p>
+      <div class="table-wrap"><table>
+        <thead><tr><th>kind</th><th>需要 API key</th><th>说明</th></tr></thead>
+        <tbody>
+          <tr><td><code>turnstile</code></td><td>否</td><td>Cloudflare Turnstile 点击式</td></tr>
+          <tr><td><code>interstitial</code></td><td>否</td><td>Cloudflare 间歇页</td></tr>
+          <tr><td><code>recaptcha_v2</code></td><td>是</td><td>2Captcha</td></tr>
+          <tr><td><code>recaptcha_v3</code></td><td>是</td><td>2Captcha</td></tr>
+          <tr><td><code>cutcaptcha</code></td><td>是</td><td>2Captcha；旧版库可能没有该 solver</td></tr>
+        </tbody>
+      </table></div>
+      <div class="note"><span class="mark">互斥</span><span><code>captcha=true</code> 时 Cloudflare 交给 playwright-captcha，内置点击链不参与（实际判定是 <code>click_enabled = click_stealth and not captcha</code>），避免两套实现重复点、重置 widget。API key 由服务端 <code>TWOCAPTCHA_API_KEY</code> 提供。</span></div>
+
+      <h2>预算与超时</h2>
+      <ul>
+        <li>挑战总预算 <code class="inline">CHALLENGE_BUDGET_MS = 45_000</code>，从 <code class="inline">goto</code> 结束后开始计时。</li>
+        <li>只有 <code class="inline">handle_challenge=true</code> 的 navigate 把动作超时放宽到 <b>90 秒</b>；其它页面动作仍是 60 秒。两者都超才会看到 504。</li>
+      </ul>
+
+      <div class="foot">以上能力逐项对应 <code class="inline">src/services/challenge/</code>：16 个类型见 <code class="inline">types.py</code> / <code class="inline">detect.py</code>，等待器与求解器的分派见 <code class="inline">router.py</code>，Cloudflare 点击链见 <code class="inline">waiters/cloudflare_click.py</code>。运行时排错见 <code class="inline">docs/CHALLENGE.md</code>。</div>
+    </div>
+  </section>
+</main>
+
+<script>
+"use strict";
+// 页签只切 DOM，不刷新页面；hash 保留当前页签，便于分享链接。
+const TABS = ["api", "mcp", "ws", "captcha"];
+function show(name) {
+  if (!TABS.includes(name)) name = "api";
+  for (const id of TABS) {
+    const section = document.getElementById(`tab-${id}`);
+    if (section) section.classList.toggle("active", id === name);
+  }
+  document.querySelectorAll("[data-tab]").forEach((button) => {
+    const active = button.dataset.tab === name;
+    button.classList.toggle("active", active);
+    button.setAttribute("aria-selected", String(active));
+  });
+}
+document.querySelectorAll("[data-tab]").forEach((button) => {
+  button.addEventListener("click", () => {
+    const name = button.dataset.tab;
+    history.replaceState(null, "", `#${name}`);
+    show(name);
+  });
+});
+show((location.hash || "").slice(1) || "api");
+</script>
+</body>
+</html>

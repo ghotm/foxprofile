@@ -32,6 +32,7 @@ logger = get_logger("api")
 API_PREFIX = "/api/v1"
 VERSION = "2.4.1"
 _PANEL = pathlib.Path(__file__).resolve().parents[1] / "web" / "index.html"
+_GUIDE = pathlib.Path(__file__).resolve().parents[1] / "web" / "guide.html"
 _FONTS = pathlib.Path(__file__).resolve().parents[1] / "assets" / "fonts"
 # Served to the panel without a token: it needs them before login.
 _FONT_FILES = {f.name: f for f in _FONTS.glob("*.ttf")}
@@ -108,6 +109,11 @@ def create_app(container: Container, self_url: str | None = None) -> FastAPI:
     @app.get("/", include_in_schema=False)
     def panel() -> FileResponse:
         return FileResponse(_PANEL, headers={"Cache-Control": "no-store"})
+
+    @app.get("/guide", include_in_schema=False)
+    def guide() -> FileResponse:
+        # 静态文档页：四页签（API / MCP / WS / 验证码），无构建步骤。
+        return FileResponse(_GUIDE, headers={"Cache-Control": "no-store"})
 
     @app.get("/assets/fonts/{name}", include_in_schema=False)
     def font(name: str) -> FileResponse:

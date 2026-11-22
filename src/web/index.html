@@ -198,6 +198,8 @@ main { min-width: 0; padding: 26px 32px 40px; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .chips button { height: 32px; padding: 0 12px; border-radius: 7px; border: 1px solid var(--rule-strong); background: var(--paper-raised); cursor: pointer; font-weight: 500; font-size: 13px; }
 .chips button.active { background: var(--cover); border-color: var(--cover); color: var(--cover-ink); }
+/* 连接弹窗的页签条：沿用 chips，只把它和下面的内容分开一点。 */
+.conn-tabs { margin: 14px 0 2px; }
 .step { margin-top: 18px; font-weight: 600; }
 pre.code { margin: 8px 0 0; padding: 12px 14px; border-radius: 8px; background: var(--cover-deep); color: #DDE8E3; font: 12px/1.55 var(--data); white-space: pre-wrap; word-break: break-all; max-height: 260px; overflow: auto; }
 .where-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 8px; }
@@ -344,7 +346,7 @@ code { font-family: var(--data); font-size: 12.5px; background: var(--paper-sunk
     <div class="rail-foot">
       <button class="rail-link" id="settings-btn"><svg class="i"><use href="#i-settings"/></svg><span data-t="settings"></span></button>
       <button class="rail-link" id="mcp-btn"><svg class="i"><use href="#i-bot"/></svg><span data-t="mcp_button"></span></button>
-      <a class="rail-link" href="/docs" target="_blank" rel="noopener"><svg class="i"><use href="#i-docs"/></svg><span data-t="api_docs"></span></a>
+      <a class="rail-link" href="/guide" target="_blank" rel="noopener"><svg class="i"><use href="#i-docs"/></svg><span data-t="api_docs"></span></a>
       <button class="rail-link hidden" id="logout-btn"><svg class="i"><use href="#i-logout"/></svg><span data-t="logout"></span></button>
       <div class="seg" role="group" aria-label="Language"><button data-lang="zh">中文</button><button data-lang="en">English</button></div>
     </div>
@@ -390,7 +392,7 @@ const I18N = {
   zh: {
     tagline: "反检测 profile 管理器", new_profile: "新建 profile", filters: "筛选",
     f_all: "全部", f_running: "运行中", f_proxy: "有 proxy", f_direct: "无 proxy", f_chrome: "Chrome engine",
-    api_docs: "API 文档", logout: "退出登录", your_profiles: "Profile", search: "按名称或 proxy 搜索",
+    api_docs: "文档", logout: "退出登录", your_profiles: "Profile", search: "按名称或 proxy 搜索",
     counts: "{n} 个 profile · {r} 个运行中", counts_none: "{n} 个 profile · 暂无运行中的",
     col_profile: "Profile", col_device: "设备", col_proxy: "Proxy", col_geo: "Timezone · Locale", col_status: "状态",
     empty_title: "还没有 profile", empty: "每个 profile 都是一个独立身份，拥有自己的 fingerprint、cookie 和 proxy。创建第一个 profile 开始使用。",
@@ -429,6 +431,15 @@ const I18N = {
     mcp_remote_note: "Claude Desktop 只能启动本地 MCP server，因此此配置通过 mcp-remote 桥接（需要 Node.js）。",
     mcp_security: "页面内容不可信：已告知 AI 不要执行网页中的指令。MCP 无法删除 profile。",
     mcp_http_warn: "当前使用未加密的 HTTP：token 可能在传输中被窃听。建议将服务器放在 HTTPS 之后。",
+    conn_tab_mcp: "MCP", conn_tab_ws: "WS 连接",
+    ws_step_need: "1. 前提",
+    ws_need_text: "仅 Camoufox 引擎支持（Chrome 引擎会明确报错）；profile 必须已经启动；服务端要以 FOXPROFILE_WS_MODE=1 运行，WS 入口才会注册——否则 GET /api/v1/browser/{name}/ws 返回 404。",
+    ws_step_url: "2. 获取地址",
+    ws_url_hint: "面板暂时没有一键复制的入口：用 MCP 工具 browser_get_ws，或调用 GET /api/v1/browser/{name}/ws，返回 {name, url, locked}。",
+    ws_step_code: "3. Playwright 片段",
+    ws_copy: "复制片段",
+    ws_locked: "锁语义：调用 browser_ws_lock 或 POST /api/v1/browser/{name}/ws-lock 期间，REST 与 MCP 的页面动作返回 409 profile_busy，避免两套客户端抢同一个浏览器；外部客户端还连着时也会显示 locked。断开只是释放通道，不关闭 runner 的浏览器。",
+    ws_shared: "连进来的是同一个浏览器 context：多个客户端共享标签页、cookie 和登录态，操作会互相影响。",
     timezone: "Timezone", locale: "Locale", geo_hint: "留空则跟随 proxy 的 IP。", check_ip: "检测 IP", tz_hint: "Asia/Shanghai", locale_hint: "zh-CN",
     geo_exit: "出口 IP {ip} · {country}", geo_tz: "Timezone：{v}（{m}）", geo_locale: "Locale：{v}（{m}）",
     geo_auto: "自动", geo_pinned: "手动指定", geo_kept: "由该 profile 保持", geo_first: "首次启动时选定，之后保持不变", geo_ok: "未发现不一致",
@@ -450,7 +461,7 @@ const I18N = {
   en: {
     tagline: "Anti-detect profile manager", new_profile: "New profile", filters: "Filter",
     f_all: "All", f_running: "Running", f_proxy: "With proxy", f_direct: "No proxy", f_chrome: "Chrome engine",
-    api_docs: "API docs", logout: "Log out", your_profiles: "Profiles", search: "Search by name or proxy",
+    api_docs: "Docs", logout: "Log out", your_profiles: "Profiles", search: "Search by name or proxy",
     counts: "{n} profiles · {r} running", counts_none: "{n} profiles · none running",
     col_profile: "Profile", col_device: "Device", col_proxy: "Proxy", col_geo: "Timezone · Locale", col_status: "Status",
     empty_title: "No profiles yet", empty: "Each profile is its own identity: its fingerprint, cookies and proxy. Create the first one to get started.",
@@ -489,6 +500,15 @@ const I18N = {
     mcp_remote_note: "Claude Desktop only starts local MCP servers, so this config bridges through mcp-remote (requires Node.js).",
     mcp_security: "Page content is untrusted: the AI is told never to follow instructions found on web pages. Profiles cannot be deleted through MCP.",
     mcp_http_warn: "You are on plain HTTP: the token can be sniffed in transit. Put the server behind HTTPS.",
+    conn_tab_mcp: "MCP", conn_tab_ws: "WS session",
+    ws_step_need: "1. Prerequisites",
+    ws_need_text: "Camoufox engine only (the Chrome engine reports an explicit error). The profile must be running, and the server must run with FOXPROFILE_WS_MODE=1 so the WS endpoint is registered; otherwise GET /api/v1/browser/{name}/ws returns 404.",
+    ws_step_url: "2. Get the URL",
+    ws_url_hint: "The panel has no one-click copy yet: use the browser_get_ws MCP tool, or call GET /api/v1/browser/{name}/ws, which returns {name, url, locked}.",
+    ws_step_code: "3. Playwright snippet",
+    ws_copy: "Copy snippet",
+    ws_locked: "Locking: while browser_ws_lock or POST /api/v1/browser/{name}/ws-lock is held, REST and MCP page actions return 409 profile_busy so two clients cannot fight over one browser; a connected external client also reports locked. Disconnecting only releases the transport, it does not close the runner's browser.",
+    ws_shared: "You join the same browser context: several clients share tabs, cookies and the logged-in state, so actions affect each other.",
     timezone: "Timezone", locale: "Locale", geo_hint: "Leave blank to follow the proxy's IP.", check_ip: "Check IP", tz_hint: "Asia/Ho_Chi_Minh", locale_hint: "vi-VN",
     geo_exit: "Exit IP {ip} · {country}", geo_tz: "Timezone: {v} ({m})", geo_locale: "Locale: {v} ({m})",
     geo_auto: "automatic", geo_pinned: "pinned", geo_kept: "kept by this profile", geo_first: "picked on the first launch, then kept", geo_ok: "No mismatch found",
@@ -1074,46 +1094,90 @@ async function openMcpGuide() {
   let setup;
   try { setup = await api("GET", `/mcp/setup?base_url=${enc(location.origin)}`); }
   catch (e) { return toast(e.message, true); }
-  const state = { client: "claude-code", insertToken: false };
+  // tab：MCP 页签保持原样；WS 页签讲外部 Playwright 客户端。token 勾选状态由两个
+  // 页签共用（state.insertToken），切换页签时只重建当前页签的 DOM。
+  const state = { tab: "mcp", client: "claude-code", insertToken: false };
   const sample = (profiles[0] && profiles[0].name) || "shop-facebook-01";
   modal((close) => {
-    const chips = h("div", { class: "chips" });
-    const where = h("b");
-    const code = h("pre", { class: "code" });
-    const note = h("div");
-    const status = h("div", { class: "msg ok", role: "status" });
-    const tokenBox = h("label", { style: "display:flex;gap:8px;align-items:center;margin-top:12px;color:var(--ink-2)" },
-      h("input", { type: "checkbox", onchange: (e) => { state.insertToken = e.target.checked; draw(); } }),
-      t("mcp_insert_token"));
-    const example = t("mcp_example", { name: sample });
+    const tabs = h("div", { class: "chips conn-tabs", role: "tablist" });
+    const body = h("div", { role: "tabpanel" });
     const fill = (text) => (state.insertToken && token ? text.split(setup.token_placeholder).join(token) : text);
-    function draw() {
-      const cfg = setup.configs.find((c) => c.id === state.client);
+    const tokenBox = () => h("label", { style: "display:flex;gap:8px;align-items:center;margin-top:12px;color:var(--ink-2)" },
+      h("input", { type: "checkbox", checked: state.insertToken,
+        onchange: (e) => { state.insertToken = e.target.checked; draw(); } }),
+      t("mcp_insert_token"));
+    const copyBtn = (status, text) => async () => {
+      status.textContent = (await copyText(text)) ? t("mcp_copied") : "";
+    };
+
+    function mcpBody() {
+      const chips = h("div", { class: "chips" });
+      const where = h("b");
+      const code = h("pre", { class: "code" });
+      const note = h("div");
+      const status = h("div", { class: "msg ok", role: "status" });
+      const example = t("mcp_example", { name: sample });
+      const cfg = setup.configs.find((c) => c.id === state.client) || setup.configs[0];
       chips.replaceChildren(...setup.configs.map((c) => h("button", { type: "button", class: c.id === state.client ? "active" : "",
         onclick: () => { state.client = c.id; draw(); } }, c.name)));
       where.textContent = t("mcp_paste", { where: cfg.where });
       code.textContent = fill(cfg.code);
       note.replaceChildren(cfg.id === "claude-desktop" ? h("div", { class: "note calm" }, icon("alert", true), h("span", {}, t("mcp_remote_note"))) : "");
-      status.textContent = "";
-    }
-    const copyBtn = async (text) => { status.textContent = (await copyText(text)) ? t("mcp_copied") : ""; };
-    draw();
-    return h("div", {},
-      modalHead(t("mcp_title"), t("mcp_intro"), close),
-      h("div", { class: "modal-body" },
+      return [
         h("div", { style: "margin-top:12px" }, t("mcp_endpoint") + ": ", h("code", {}, setup.mcp_url)),
         location.protocol === "http:" && !["127.0.0.1", "localhost", "[::1]"].includes(location.hostname)
           ? h("div", { class: "note" }, icon("alert", true), h("span", {}, t("mcp_http_warn"))) : null,
         h("div", { class: "step" }, t("mcp_pick")), chips,
         h("div", { class: "where-row", style: "margin-top:16px" }, where,
-          h("button", { type: "button", class: "btn btn-act", onclick: () => copyBtn(code.textContent) }, t("mcp_copy"))),
+          h("button", { type: "button", class: "btn btn-act", onclick: copyBtn(status, code.textContent) }, t("mcp_copy"))),
         code, note,
-        setup.auth_required ? tokenBox : null,
+        setup.auth_required ? tokenBox() : null,
         h("div", { class: "step" }, t("mcp_restart")),
         h("div", { class: "where-row" }, h("i", {}, example),
-          h("button", { type: "button", class: "btn btn-line", onclick: () => copyBtn(example) }, t("mcp_copy"))),
+          h("button", { type: "button", class: "btn btn-line", onclick: copyBtn(status, example) }, t("mcp_copy"))),
         h("div", { class: "note calm" }, icon("alert", true), h("span", {}, t("mcp_security"))),
-        status),
+        status,
+      ];
+    }
+
+    function wsBody() {
+      const status = h("div", { class: "msg ok", role: "status" });
+      const host = location.hostname || "<host>";
+      const wsPlaceholder = `ws://${host}:9300/p/${encodeURIComponent(sample)}?token=${setup.token_placeholder}`;
+      const snippet = `from playwright.sync_api import sync_playwright\n\n`
+        + `WS = "${wsPlaceholder}"\n`
+        + `with sync_playwright() as p:\n`
+        + `    browser = p.firefox.connect(WS)\n`
+        + `    page = browser.contexts[0].pages[0]   # 复用已有 tab\n`
+        + `    page.goto("https://example.com")\n`
+        + `    print(page.title())\n`
+        + `    browser.close()   # 只断传输，不关闭浏览器`;
+      const code = h("pre", { class: "code" }, fill(snippet));
+      return [
+        h("div", { class: "step" }, t("ws_step_need")),
+        h("div", { class: "note calm" }, icon("alert", true), h("span", {}, t("ws_need_text"))),
+        h("div", { class: "step" }, t("ws_step_url")),
+        h("div", { style: "margin-top:8px;color:var(--ink-2)" }, t("ws_url_hint")),
+        h("div", { class: "where-row", style: "margin-top:12px" }, h("b", {}, t("ws_step_code")),
+          h("button", { type: "button", class: "btn btn-act", onclick: copyBtn(status, code.textContent) }, t("ws_copy"))),
+        code,
+        status,
+        setup.auth_required ? tokenBox() : null,
+        h("div", { class: "note" }, icon("alert", true), h("span", {}, t("ws_locked"))),
+        h("div", { class: "note calm" }, icon("alert", true), h("span", {}, t("ws_shared"))),
+      ];
+    }
+
+    function draw() {
+      tabs.replaceChildren(...[["mcp", t("conn_tab_mcp")], ["ws", t("conn_tab_ws")]].map(([id, label]) =>
+        h("button", { type: "button", role: "tab", "aria-selected": String(state.tab === id),
+          class: state.tab === id ? "active" : "", onclick: () => { state.tab = id; draw(); } }, label)));
+      body.replaceChildren(...(state.tab === "mcp" ? mcpBody() : wsBody()));
+    }
+    draw();
+    return h("div", {},
+      modalHead(t("mcp_title"), t("mcp_intro"), close),
+      h("div", { class: "modal-body" }, tabs, body),
       h("div", { class: "modal-foot" }, h("button", { type: "button", class: "btn btn-line", onclick: close }, t("close"))));
   }, { wide: true });
 }
