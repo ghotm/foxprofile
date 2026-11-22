@@ -39,17 +39,25 @@ class _FakePage:
         api: str | Exception | list[str | Exception] = "",
         aria_checked: bool = False,
         dom_error: Exception | None = None,
+        clock: _Clock | None = None,
+        step_seconds: float = 0.025,
     ) -> None:
         self._token_steps = token if isinstance(token, list) else [token]
         self._present_steps = present if isinstance(present, list) else [present]
         self._api_steps = api if isinstance(api, list) else [api]
         self.aria_checked = aria_checked
         self.dom_error = dom_error
+        self.clock = clock
+        self.step_seconds = step_seconds
         self.dom_calls = 0
         self.api_calls = 0
         self.scripts: list[str] = []
 
     async def evaluate(self, script: str) -> object:
+        # 注入 fake clock 时，每次探针推进一点时间，让轮询节奏可确定性复现。
+        # ``_Clock`` 的单位是秒（Budget 内部乘 1000 换成毫秒）。
+        if self.clock is not None:
+            self.clock.now += self.step_seconds
         self.scripts.append(script)
         if "cf-turnstile-response" in script:
             self.dom_calls += 1
@@ -236,6 +244,30 @@ def test_click_none_only_observes_and_times_out():
     assert run(wait_turnstile_widget(page, Budget(30), poll_ms=1)) == "timeout"
     assert page.dom_calls > 1
     assert page.api_calls > 1
+
+
+def test_no_click_when_the_remaining_budget_is_below_one_interval():
+    """``turnstile.ts:33``：``deadline - now > 2000``，剩余不足一个间隔就只观察。
+
+    预算 1.5 个点击间隔：首轮点 1 次，下一次点击机会要等到一整个间隔之后，此时
+    只剩 0.5 个间隔，守卫应拒绝第二次点击。
+    """
+    clock = _Clock()
+    page = _FakePage(clock=clock)
+    clicker = _Clicker()
+
+    result = run(
+        wait_turnstile_widget(
+            page,
+            Budget(300, clock=clock),
+            click=clicker,
+            click_interval_ms=200,
+            poll_ms=1,
+        )
+    )
+
+    assert result == "timeout"
+    assert clicker.calls == 1
 
 
 def test_exhausted_clicks_win_over_an_expired_budget():

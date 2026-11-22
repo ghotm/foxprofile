@@ -18,7 +18,11 @@ import time
 
 import pytest
 
-from src.services.challenge.pow.altcha import solve_altcha_v1, validate_altcha_v2
+from src.services.challenge.pow.altcha import (
+    build_altcha_proof,
+    solve_altcha_v1,
+    validate_altcha_v2,
+)
 
 # ``altchaPow.test.ts:8-13``：SHA-256 金标。
 # challenge = sha256("server-salt" + "3")，源在测试里现算；这里写死以便离线复算。
@@ -26,8 +30,11 @@ GOLD_SALT = "server-salt"
 GOLD_CHALLENGE = "1b2a610100393848a4147363776f298daebe72ccf11c7d03a8d3bced21f56327"
 GOLD_MAXNUMBER = 3
 GOLD_NUMBER = 3
+GOLD_SIGNATURE = "server-signature"
 
-# ``altchaPow.test.ts:130-135``：无 maxnumber 的快速用例，命中 number 0。
+# ``altchaPow.test.ts:130-135``：源用例省略 ``maxnumber``（默认 1_000_000）后命中
+# number 0；Python 的 ``solve_altcha_v1`` 没有默认值，因此这里显式传 0——搜索在 0
+# 处就命中，与源用例的判定等价，也不会真的跑满一百万次。
 FAST_SALT = "fast"
 FAST_CHALLENGE = "2310f0403e0e8ec0c7cc35689b12262ff729b19a088a90841ee6c7ac840d1a2a"
 
@@ -80,8 +87,81 @@ def test_solves_the_upstream_legacy_gold_vector():
 
     assert number == GOLD_NUMBER
     assert isinstance(number, int)
-    # 返回值只有 number；maxnumber 属于挑战元数据，不进结果（源 :48-57 只回 number）。
+    # 本地求解只负责 number；源在 :48-57 组装 base64 证明 envelope，
+    # 对应本模块的 build_altcha_proof（见下面的往返用例）。
     assert not isinstance(number, tuple)
+
+
+# ``altchaPow.ts:48-57``：源返回
+# base64(JSON.stringify({algorithm, challenge, salt, signature, number, took}))。
+# 这里直接钉死序列化结果：键顺序、无空格、ensure_ascii=False 都与源一致。
+GOLD_PROOF_JSON = (
+    '{"algorithm":"SHA-256",'
+    f'"challenge":"{GOLD_CHALLENGE}",'
+    f'"salt":"{GOLD_SALT}",'
+    f'"signature":"{GOLD_SIGNATURE}",'
+    f'"number":{GOLD_NUMBER},'
+    '"took":12}'
+)
+
+
+def test_build_altcha_proof_matches_the_upstream_envelope():
+    proof = build_altcha_proof(
+        algorithm="SHA-256",
+        challenge=GOLD_CHALLENGE,
+        salt=GOLD_SALT,
+        signature=GOLD_SIGNATURE,
+        number=GOLD_NUMBER,
+        took_ms=12,
+    )
+
+    raw = base64.b64decode(proof)
+    assert raw.decode("utf-8") == GOLD_PROOF_JSON
+    # 标准字母表：重新编码必须逐字相同（urlsafe 会把 +/ 换成 -_）。
+    assert base64.b64encode(raw).decode("ascii") == proof
+
+    decoded = json.loads(raw)
+    assert list(decoded) == ["algorithm", "challenge", "salt", "signature", "number", "took"]
+    assert decoded == {
+        "algorithm": "SHA-256",
+        "challenge": GOLD_CHALLENGE,
+        "salt": GOLD_SALT,
+        "signature": GOLD_SIGNATURE,
+        "number": GOLD_NUMBER,
+        "took": 12,
+    }
+
+
+def test_build_altcha_proof_keeps_non_ascii_text_unscaped():
+    """``ensure_ascii=False``：salt/signature 里的非 ASCII 字符原样进 JSON。"""
+    proof = build_altcha_proof(
+        algorithm="SHA-256",
+        challenge=GOLD_CHALLENGE,
+        salt="服务器盐",
+        signature="签名",
+        number=0,
+        took_ms=1,
+    )
+
+    raw = base64.b64decode(proof).decode("utf-8")
+    assert "服务器盐" in raw and "签名" in raw
+    assert "\\u" not in raw
+
+
+def test_solved_number_round_trips_through_the_proof_envelope():
+    """端到端：本地求解出 n → 组装 envelope → 解出的 number 仍是 n。"""
+    number = solve_altcha_v1(GOLD_SALT, GOLD_CHALLENGE, GOLD_MAXNUMBER)
+    assert number == GOLD_NUMBER
+
+    proof = build_altcha_proof(
+        algorithm="SHA-256",
+        challenge=GOLD_CHALLENGE,
+        salt=GOLD_SALT,
+        signature=GOLD_SIGNATURE,
+        number=number,
+        took_ms=42,
+    )
+    assert json.loads(base64.b64decode(proof))["number"] == number
 
 
 def test_solves_the_zero_iteration_vector():
@@ -237,6 +317,25 @@ def test_rejects_out_of_bounds_or_malformed_prefixes(prefix):
 )
 def test_rejects_values_that_are_not_a_v2_challenge(prefix):
     assert validate_altcha_v2(prefix) is False
+
+
+def test_explicit_null_optional_fields_are_rejected():
+    """源用 ``!== undefined`` 判断：显式 ``null`` 是"提供了但非法"，必须拒绝。"""
+    assert not validate_altcha_v2(_with(parallelism=None))
+    assert not validate_altcha_v2(_with(expiresAt=None))
+
+
+def test_missing_optional_fields_keep_the_source_defaults():
+    """键缺失才是"没提供"：``parallelism`` 缺省按 1 处理，``expiresAt`` 可缺省。"""
+    parameters = _gold_parameters("SHA-256", 2, 32)
+    del parameters["parallelism"]
+    assert "expiresAt" not in parameters
+
+    assert validate_altcha_v2(_envelope(parameters))
+    # ARGON2ID 的 memoryCost 下限同样把缺省的 parallelism 当 1。
+    argon = _gold_parameters("ARGON2ID", 2, 8)
+    del argon["parallelism"]
+    assert validate_altcha_v2(_envelope(argon))
 
 
 def test_pbkdf2_may_exceed_the_plain_sha_iteration_cap():

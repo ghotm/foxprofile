@@ -147,9 +147,11 @@ async def wait_turnstile_widget(
     - ``timeout``：预算耗尽仍没有 token。``click=None`` 时只会得到这个结果。
 
     点击节奏与源实现一致：首轮立即点一次，之后每 ``click_interval_ms`` 一次，最多
-    ``max_clicks`` 次（源实现无次数上限，这里加上限以免烧光整站预算）。``click``
-    的返回值与异常都不参与判定，异常只进 debug 日志；``click_interval_ms <= 0``
-    等于取消节流（每个轮次都点一次，仍受 ``max_clicks`` 约束）。
+    ``max_clicks`` 次（源实现无次数上限，这里加上限以免烧光整站预算）。剩余预算
+    不足一个 ``click_interval_ms`` 时不再点击、只观察（``turnstile.ts:33`` 的
+    ``deadline - now > 2000``）。``click`` 的返回值与异常都不参与判定，异常只进
+    debug 日志；``click_interval_ms <= 0`` 等于取消节流（每个轮次都点一次，仍受
+    ``max_clicks`` 约束）。
     """
     clicks_left = max(0, max_clicks) if click is not None else 0
     # 源实现 ``lastClick`` 初值为 0、时钟是 epoch 毫秒，所以首次观测就点；这里用
@@ -174,7 +176,9 @@ async def wait_turnstile_widget(
             return "captcha-required"
 
         now = elapsed_ms(budget)
-        if now - last_click >= click_interval_ms:
+        # ``turnstile.ts:33``：``deadline - now > 2000``。剩余预算不足一个点击
+        # 间隔时不再点，只观察——否则点击后没有留给 token 出现的窗口。
+        if budget.remaining() > click_interval_ms and now - last_click >= click_interval_ms:
             last_click = now
             clicks_left -= 1  # 计的是尝试次数：点击抛异常也算用掉一次，避免空转
             try:

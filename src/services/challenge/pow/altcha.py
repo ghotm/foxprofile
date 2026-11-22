@@ -4,8 +4,10 @@
 
 * **v1 legacy** 的挑战字段很少，唯一的重活是 ``for n in 0..maxnumber`` 地算
   ``sha256(salt + str(n))``，因此把循环整个丢进 :func:`run_pow` 的一次性子进程
-  （``altchaPow.ts:41-60``）。命中返回 ``n`` 本身；``maxnumber`` 是挑战元数据，
-  **不进返回值**（源实现同样只回 ``number``）。
+  （``altchaPow.ts:41-60``）。本地求解只负责命中 ``n`` 本身，**不组装提交值**；
+  源在 ``altchaPow.ts:48-57`` 返回的是 base64(JSON) 证明 envelope（含
+  algorithm/challenge/salt/signature/number/took），要把它当表单字段提交时用
+  :func:`build_altcha_proof` 组装。
 * **v2** 的 ``parameters`` 由页面提供，``memoryCost``/``cost`` 直接决定 Argon2/SCRYPT
   要分配多少内存。本模块只做**分配前的边界校验**（``altchaPow.ts:62-92``），
   不在这里做任何派生；越界一律 ``False``，让调用方干净地放弃，而不是先分配 2**30
@@ -75,8 +77,9 @@ def solve_altcha_v1(
 
     返回
     ----
-    命中的 ``n``；超时、未命中或参数非法返回 ``None``。返回值里没有 ``maxnumber``，
-    与源实现一致。
+    命中的 ``n``；超时、未命中或参数非法返回 ``None``。返回值里没有 ``maxnumber``；
+    源 ``altchaPow.ts:48-57`` 的 base64 证明 envelope 由 :func:`build_altcha_proof`
+    组装，本函数只负责其中的 ``number`` 字段。
     """
     if not isinstance(salt, str) or len(salt) > MAX_SALT_CHARS:
         return None
@@ -104,6 +107,43 @@ def solve_altcha_v1(
     return int(result)
 
 
+def build_altcha_proof(
+    *,
+    algorithm: str,
+    challenge: str,
+    salt: str,
+    signature: str,
+    number: int,
+    took_ms: int,
+) -> str:
+    """组装 ALTCHA v1 legacy 的提交值：``base64(JSON.stringify(envelope))``。
+
+    对应 ``altchaPow.ts:48-57``：键与顺序固定为
+    ``algorithm, challenge, salt, signature, number, took``；JSON 无空格、
+    ``ensure_ascii=False``，base64 用标准字母表。``powCaptchaPlan.ts:107`` 就是
+    把这个串直接写进 ALTCHA 的表单字段（通常是 ``input[name="altcha"]``）。
+    :func:`solve_altcha_v1` 只算 ``number``，envelope 的其余字段必须由调用方
+    从原挑战里原样带回，否则服务端签名校验会失败。
+
+    ``took_ms`` 对应源的 ``took``（``performance.now() - start`` 的毫秒数）；这里
+    按契约以整数写入。
+    """
+    payload = json.dumps(
+        {
+            "algorithm": algorithm,
+            "challenge": challenge,
+            "salt": salt,
+            "signature": signature,
+            "number": number,
+            "took": took_ms,
+        },
+        ensure_ascii=False,
+        # 与 JSON.stringify 一致：键值之间没有空格。
+        separators=(",", ":"),
+    )
+    return base64.b64encode(payload.encode("utf-8")).decode("ascii")
+
+
 def validate_altcha_v2(prefix: str) -> bool:
     """校验 ALTCHA v2 的 ``parameters`` 是否落在源实现允许的范围内。
 
@@ -116,7 +156,9 @@ def validate_altcha_v2(prefix: str) -> bool:
 
     逐条照 ``altchaPow.ts:62-92`` 校验：``algorithm`` 白名单、``keyLength``、
     ``keyPrefix``、``cost``、``parallelism``、``expiresAt``，以及 SCRYPT/ARGON2ID
-    各自的内存与迭代上限。任何必填字段缺失、类型不对或越界都返回 ``False``。
+    各自的内存与迭代上限。任何必填字段缺失、类型不对或越界都返回 ``False``；
+    ``parallelism``/``expiresAt`` 只有**键缺失**才算「未提供」（源的
+    ``!== undefined``），显式 ``null`` 属于提供了但非法，同样拒绝。
 
     这里**不做**任何派生运算，因此 2**30 的 ``memoryCost`` 也会在分配前被拒。
     """
@@ -147,9 +189,11 @@ def validate_altcha_v2(prefix: str) -> bool:
         return False
     if not _is_integer(cost, 1_000_000):
         return False
-    if parallelism is not None and not _is_integer(parallelism, 4):
+    # 源用 ``p.parallelism !== undefined``（``altchaPow.ts:72-73``）区分「没提供」与
+    # 「提供了但非法」：JSON 里的显式 ``null`` 属于后者，必须拒绝，不能当成缺省。
+    if "parallelism" in parameters and not _is_integer(parallelism, 4):
         return False
-    if expires_at is not None:
+    if "expiresAt" in parameters:
         # ``altchaPow.ts:73``：``!Number.isFinite`` 或已过期都拒绝。
         if isinstance(expires_at, bool) or not isinstance(expires_at, (int, float)):
             return False
@@ -276,6 +320,7 @@ __all__ = [
     "MAX_ALTCHA_NUMBER",
     "MAX_CHALLENGE_CHARS",
     "MAX_SALT_CHARS",
+    "build_altcha_proof",
     "solve_altcha_v1",
     "validate_altcha_v2",
 ]

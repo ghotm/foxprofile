@@ -1,8 +1,11 @@
 """Friendly Captcha v1 的本地求解：ctypes 调用可选的 ``libpow_friendly_captcha``。
 
-为什么必须有原生库：每个子解要在 ``2 ** 26`` 个 nonce 里找一个 BLAKE2b-256 哈希
-（``trawl/packages/tiers/src/solvers/friendlyCaptchaPow.ts:32-70``），纯 Python
-单线程一秒只能算几万次，在 1000ms 硬上限里毫无意义。因此这里照源实现的第二条路径
+为什么必须有原生库：每个子解都要反复试 nonce，找 BLAKE2b-256 前 4 字节（小端）
+低于 difficulty 阈值的那个（``trawl/packages/tiers/src/solvers/friendlyCaptchaPow.ts:32-70``）。
+``2 ** 26`` 只是 JS fallback ``solvePuzzle`` 的 ``maxIterations`` 兜底；原生侧
+（``native/powsolve/src/lib.rs:187-206``）没有这个上界，而是把 u32 nonce 空间跑满，
+靠外层 ``run_pow`` 的硬超时打断。纯 Python 单线程一秒只能算几万次，在 1000ms 硬
+上限里毫无意义，因此这里照源实现的第二条路径
 （``friendlyCaptchaPow.ts:117-151``）走 ctypes：
 
 * 库导出 ``pow_friendly_captcha(const uint8_t *puzzle, size_t len, uint32_t threads,
