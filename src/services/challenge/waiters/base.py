@@ -66,13 +66,23 @@ def values_for(
     cookies: Iterable[Mapping[str, object]],
     name: str,
     host: str,
+    *,
+    prefix: bool = False,
 ) -> list[tuple[str, str]]:
-    """筛出目标 host 上同名 cookie 的 ``(domain, value)`` 列表。"""
+    """筛出目标 host 上同名 cookie 的 ``(domain, value)`` 列表。
+
+    ``prefix=True`` 时按名字前缀匹配（源实现的 ``/^__ddg[25]_/`` 正则），
+    默认仍是精确匹配，其他等待器的行为不变。
+    """
     found: list[tuple[str, str]] = []
     for cookie in cookies:
         if not isinstance(cookie, Mapping):
             continue
-        if cookie.get("name") != name:
+        cookie_name = cookie.get("name")
+        if not isinstance(cookie_name, str) or not cookie_name:
+            continue
+        matched = cookie_name.startswith(name) if prefix else cookie_name == name
+        if not matched:
             continue
         value = cookie.get("value")
         domain = cookie.get("domain")

@@ -22,19 +22,24 @@ async def wait_visible(
     poll_ms: int = 100,
     max_wait_ms: int = MAX_WAIT_MS,
 ) -> bool:
-    """在预算内等 selector 可见；超时或选择器非法都返回 False。"""
-    limit = min(max_wait_ms, budget.remaining())
+    """在预算与 ``max_wait_ms`` 双重上限内等 selector 可见；超时或选择器非法都返回 False。"""
+    started = budget.remaining()
+    limit = min(max_wait_ms, started)
     if limit <= 0:
         return False
     try:
         locator = page.locator(selector).first
     except Exception:  # 非法选择器由 Playwright 抛，这里视为"等不到"
         return False
-    while budget.remaining() > 0:
+    spent = 0
+    while spent < limit and budget.remaining() > 0:
         try:
             if await locator.is_visible():
                 return True
         except Exception:  # 页面正在导航、元素已被移除等
             pass
-        await budget.sleep(min(poll_ms, budget.remaining()))
+        spent = started - budget.remaining()
+        if spent >= limit:
+            break
+        await budget.sleep(min(poll_ms, limit - spent))
     return False

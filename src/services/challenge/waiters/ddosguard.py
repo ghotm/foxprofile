@@ -56,7 +56,9 @@ async def wait_ddosguard(
         except Exception:
             cookies = None
         if cookies is not None:
-            has_clearance = any(values_for(cookies, name, host) for name in CLEARANCE_COOKIES)
+            has_clearance = any(
+                values_for(cookies, name, host, prefix=True) for name in CLEARANCE_COOKIES
+            )
             if has_clearance:
                 if clearance_at is None:
                     clearance_at = elapsed_ms(budget)

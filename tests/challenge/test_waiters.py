@@ -23,7 +23,7 @@ from src.services.challenge.waiters import (
     wait_imperva,
 )
 from tests.challenge.fixtures.akamai import AKAMAI_INTERSTITIAL
-from tests.challenge.fixtures.anubis import ANUBIS_CHALLENGE
+from tests.challenge.fixtures.anubis import ANUBIS_CHALLENGE, ANUBIS_DENIED
 from tests.challenge.fixtures.aws_waf import AWS_WAF_CAPTCHA_HTML, AWS_WAF_CHALLENGE_HTML
 from tests.challenge.fixtures.cloudflare import CF_CHALLENGE_FORM
 from tests.challenge.fixtures.datadome import (
@@ -155,9 +155,28 @@ def test_cloudflare_two_clean_polls_is_ok():
     assert page.goto_calls == []
 
 
-def test_cloudflare_wall_that_never_clears_is_blocked():
+def test_cloudflare_wall_that_never_clears_times_out():
+    # 预算耗尽只说明"没等到"，不等于站点确定性封禁（与源实现一致）。
     page = _FakePage(CF_CHALLENGE_FORM, title="Just a moment...")
-    assert run(wait_cloudflare(page, Budget(30), url=URL, poll_ms=1)) == "blocked"
+    assert run(wait_cloudflare(page, Budget(30), url=URL, poll_ms=1)) == "timeout"
+
+
+def test_cloudflare_title_that_only_contains_a_keyword_is_not_active():
+    # 标题只是"包含" just a moment，页面本身干净：不能判成挑战页。
+    page = _FakePage(CLEAN, title="My blog: just a moment of silence")
+    assert run(wait_cloudflare(page, Budget(2000), url=URL, poll_ms=1)) == "ok"
+
+
+def test_cloudflare_real_challenge_title_is_active():
+    # 干净文档 + 标准挑战标题：标题本身就是 active 信号。
+    page = _FakePage(CLEAN, title="Checking your browser before accessing example.test")
+    assert run(wait_cloudflare(page, Budget(30), url=URL, poll_ms=1)) == "timeout"
+
+
+def test_cloudflare_single_clean_frame_before_wall_does_not_return_ok():
+    # 第一帧干净、第二帧仍是挑战：stable_polls=2 不允许提前返回 ok。
+    page = _FakePage([CLEAN, CF_CHALLENGE_FORM], title="Example")
+    assert run(wait_cloudflare(page, Budget(30), url=URL, poll_ms=1)) == "timeout"
 
 
 def test_cloudflare_error_url_is_ip_blocked():
@@ -258,6 +277,27 @@ def test_ddosguard_clearance_with_persistent_wall_is_ip_blocked():
     assert page.goto_calls == [URL]
 
 
+def test_ddosguard_prefixed_clearance_cookie_is_recognized():
+    # 源实现按前缀 /^__ddg[25]_/ 匹配，Playwright 里的名字可能带后缀。
+    page = _FakePage(
+        DDOS_GUARD_INTERSTITIAL,
+        cookie_steps=[[cookie("__ddg2_abc", "clearance")]],
+    )
+    result = run(
+        wait_ddosguard(
+            page,
+            Budget(400),
+            url=URL,
+            poll_ms=1,
+            renavigation_grace_ms=0,
+            renavigation_interval_ms=0,
+            max_renavigations=1,
+        )
+    )
+    assert result == "ip-blocked"
+    assert page.goto_calls == [URL]
+
+
 def test_ddosguard_empty_document_never_counts_as_clearance():
     page = _FakePage("")
     assert run(wait_ddosguard(page, Budget(30), url=URL, poll_ms=1)) == "timeout"
@@ -277,6 +317,12 @@ def test_awswaf_new_token_with_two_clean_polls_is_ok():
         wait_awswaf(page, Budget(2000), url=URL, poll_ms=1, initial={"aws-waf-token": "old"})
     )
     assert result == "ok"
+
+
+def test_awswaf_single_clean_frame_before_wall_does_not_return_ok():
+    # 第一帧干净、第二帧仍是挑战：stable_polls=2 不允许提前返回 ok。
+    page = _FakePage([CLEAN, AWS_WAF_CHALLENGE_HTML])
+    assert run(wait_awswaf(page, Budget(30), url=URL, poll_ms=1)) == "timeout"
 
 
 def test_awswaf_token_but_wall_until_deadline_is_ip_blocked():
@@ -315,6 +361,12 @@ def test_datadome_new_cookie_with_two_clean_polls_is_ok():
 def test_anubis_challenge_page_times_out():
     page = _FakePage(ANUBIS_CHALLENGE)
     assert run(wait_anubis(page, Budget(40), poll_ms=1)) == "timeout"
+
+
+def test_anubis_denied_page_is_blocked():
+    # DENY 页（version + reject.webp）是终态，不该退化成一整轮 timeout。
+    page = _FakePage(ANUBIS_DENIED)
+    assert run(wait_anubis(page, Budget(2000), poll_ms=1)) == "blocked"
 
 
 def test_anubis_destination_content_twice_on_same_url_is_ok():

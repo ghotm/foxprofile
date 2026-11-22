@@ -12,7 +12,8 @@
 - URL 是 CF 错误页（``/cdn-cgi/error/``、``error=1020``、``error=1015``）→
   ``ip-blocked``；
 - 见到 ``cf_clearance`` 但页面还没跳走 → 宽限期后自己 goto 原 URL 一次，
-  第二次仍是挑战页 → ``ip-blocked``。
+  第二次仍是挑战页 → ``ip-blocked``；
+- 预算耗尽时一律 ``timeout``（``blocked`` 只留给确定性拒绝语义）。
 """
 
 from __future__ import annotations
@@ -21,15 +22,16 @@ import re
 from collections.abc import Callable, Mapping
 
 from ..budget import Budget
-from ..detect import is_cloudflare_error_url, is_cloudflare_page
+from ..detect import (
+    is_cloudflare_challenge_title,
+    is_cloudflare_error_url,
+    is_cloudflare_page,
+)
 from ..types import Resolution
 from .base import WaitPage, elapsed_ms, hostname_of, load_timeout, quietly, values_for
 
-CF_CHALLENGE_TITLE = re.compile(
-    r"just a moment|verify you are human|please wait|one more step|attention required",
-    re.IGNORECASE,
-)
-
+# 标题信号必须整串命中（``is_cloudflare_challenge_title`` 的 fullmatch 语义）；
+# 子串匹配会把 "My blog: just a moment of silence" 这类普通页面误判成挑战页。
 _CF_CHALLENGE_URL = re.compile(r"/cdn-cgi/challenge-platform|/cdn-cgi/challenge/", re.IGNORECASE)
 
 
@@ -44,7 +46,7 @@ async def wait_cloudflare(
     stable_polls: int = 2,
     clearance_grace_ms: int = 5000,
 ) -> Resolution:
-    """等 Cloudflare 挑战消失；返回 ``ok`` / ``ip-blocked`` / ``blocked`` / ``timeout``。"""
+    """等 Cloudflare 挑战消失；返回 ``ok`` / ``ip-blocked`` / ``timeout``。"""
     if budget.expired():
         return "timeout"
 
@@ -69,7 +71,7 @@ async def wait_cloudflare(
             return "ip-blocked"
 
         active_signal = (
-            bool(CF_CHALLENGE_TITLE.search(title or ""))
+            is_cloudflare_challenge_title(title or "")
             or bool(_CF_CHALLENGE_URL.search(current))
             or is_cloudflare_page("", headers)
         )
@@ -99,7 +101,7 @@ async def wait_cloudflare(
                 cookies = []
             values = values_for(cookies, "cf_clearance", host)
             if values:
-                domain, value = values[0]
+                _, value = values[0]
                 if clearance_at is None or clearance_value != value:
                     clearance_at = elapsed_ms(budget)
                     clearance_value = value
@@ -129,6 +131,6 @@ async def wait_cloudflare(
 
         await budget.sleep(poll_ms)
 
-    # 偏差说明：源实现在超时后统一返回 ``timeout``；本移植把"明确见过挑战页
-    # 却始终没消失"报成 ``blocked``，让调用方能区分"没看到墙"与"墙没被破解"。
-    return "blocked" if challenge_seen else "timeout"
+    # 预算耗尽一律 ``timeout``（与源实现一致）：``blocked`` 只留给"确定性拒绝"
+    # 这类语义，不能因为慢求解就报封禁。
+    return "timeout"

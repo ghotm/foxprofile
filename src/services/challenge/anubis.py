@@ -112,6 +112,14 @@ def is_anubis_page(html: str) -> bool:
     return _page_state(html) is not None
 
 
+def anubis_page_state(html: str) -> Literal["challenge", "blocked"] | None:
+    """页面的 Anubis 状态：``challenge``、``blocked``（DENY 页）或 ``None``。
+
+    等待器用它把 DENY 页当成终态，而不是继续等到预算耗尽。
+    """
+    return _page_state(html)
+
+
 def _json_script(doc: Doc, script_id: str) -> Any:
     """读取 ``<script id=... type="application/json">`` 的 JSON 值。
 

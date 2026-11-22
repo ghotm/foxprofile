@@ -4,11 +4,13 @@ Anubis 的 PoW 是**页面自己的 JS** 算的（浏览器执行即可），所
 不重载，只等它自己算完并跳到目标页。对应源实现 ``anubisWait.ts``。
 
 通过判定与源实现一致：连续两次采样 URL 相同、且页面已不是 Anubis 验证页、
-且已经能看到目标内容。``about:neterror`` / ``about:certerror`` 视为 ``blocked``。
+且已经能看到目标内容。``about:neterror`` / ``about:certerror`` 与 DENY 页
+（``state="blocked"``，含 ``reject.webp``）都立即视为 ``blocked`` 终态。
 """
 
 from __future__ import annotations
 
+from ..anubis import anubis_page_state
 from ..browser_wall import has_anubis_destination_content, is_anubis_verification_url
 from ..budget import Budget
 from ..detect import has_anubis_challenge
@@ -36,6 +38,9 @@ async def wait_anubis(
             return "blocked"
 
         html = await content_of(page)
+        if anubis_page_state(html) == "blocked":
+            # DENY 页（version + reject.webp）是终态，与源实现的 sample.state 一致。
+            return "blocked"
         settled = (
             bool(html.strip())
             and not has_anubis_challenge(html)
