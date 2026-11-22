@@ -14,6 +14,8 @@ def _env(key: str, default: str) -> str:
 
 
 PROFILES_FILE = _env("PROFILES_FILE", "profiles.json")
+# Settings changed at run time (idle release); separate from profiles.json.
+SETTINGS_FILE = _env("SETTINGS_FILE", "settings.json")
 DATA_DIR = _env("DATA_DIR", "camoufox_data")
 LOG_DIR = _env("LOG_DIR", "logs")
 LOG_LEVEL = _env("LOG_LEVEL", "INFO")
@@ -25,6 +27,20 @@ API_PORT = int(_env("API_PORT", "8000"))
 
 # Seconds the API waits for a launched browser to report ready or failed.
 LAUNCH_WAIT_TIMEOUT = int(_env("LAUNCH_TIMEOUT", "90"))
+
+
+def _int_env(key: str, default: int) -> int:
+    try:
+        return int(_env(key, str(default)))
+    except ValueError:
+        return default
+
+
+# Initial idle-release timeout, in minutes; 0 disables it. settings.json wins
+# once someone changes it from the panel or the API.
+IDLE_RELEASE_MINUTES = _int_env("IDLE_RELEASE_MINUTES", 60)
+if not 0 <= IDLE_RELEASE_MINUTES <= 1440:
+    IDLE_RELEASE_MINUTES = 60
 
 FINGERPRINT_FILE = "fingerprint.json"
 

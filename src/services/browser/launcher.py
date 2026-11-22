@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import atexit
 import contextlib
 import json
@@ -7,7 +9,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Callable, Iterator
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from ...core import config
 from ...core.logging import get_logger
@@ -16,6 +18,9 @@ from ...models.profile import Profile
 from .control import TOKEN_HEADER
 from .gatekeeper import Gatekeeper
 from .process import spawn_browser, terminate, wait_for_exit
+
+if TYPE_CHECKING:
+    from .idle import ActivityTracker
 
 logger = get_logger("browser.launcher")
 
@@ -87,7 +92,11 @@ class BrowserControlError(Exception):
 
 
 class BrowserLauncher:
-    def __init__(self, gatekeeper: Gatekeeper | None = None) -> None:
+    def __init__(
+        self,
+        gatekeeper: Gatekeeper | None = None,
+        tracker: ActivityTracker | None = None,
+    ) -> None:
         self._lock = threading.Lock()
         self._active_sessions: dict[str, subprocess.Popen] = {}
         self._stop_notifiers: dict[str, threading.Event] = {}
@@ -100,6 +109,8 @@ class BrowserLauncher:
         # 单端口守门代理：launcher 把每个 profile 的上游 ws 地址注册进去。
         # 容器传入共享实例；单独构造时（测试、UI）自建一个未监听的。
         self._gatekeeper = gatekeeper if gatekeeper is not None else Gatekeeper(config.API_TOKEN)
+        # Optional idle clock: touched when the browser reports ready.
+        self._tracker = tracker
         # 显式占用：REST 调用方在外部操作期间占住 profile，与 gatekeeper
         # 的自动锁（外部客户端已连接）取并集。
         self._locks: set[str] = set()
@@ -404,6 +415,8 @@ class BrowserLauncher:
                         ws_url = f"ws://127.0.0.1:{ws_port}/"
                         self._gatekeeper.register(name, ws_url)
                     result.settle(True)
+                    if self._tracker is not None:
+                        self._tracker.touch(name)
                     if not ready_notified:
                         ready_notified = True
                         if on_ready:

@@ -11,6 +11,7 @@ ENV PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
     XDG_CACHE_HOME=/opt/cache \
     FOXPROFILE_PROFILES_FILE=/data/profiles.json \
+    FOXPROFILE_SETTINGS_FILE=/data/settings.json \
     FOXPROFILE_DATA_DIR=/data/profiles \
     FOXPROFILE_LOG_DIR=/data/logs \
     FOXPROFILE_API_HOST=0.0.0.0 \

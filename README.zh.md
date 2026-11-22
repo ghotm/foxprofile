@@ -65,6 +65,7 @@ FoxProfile 免费且开源，由作者用业余时间维护，并将一直如此
 - **为快速扫视而设计的 profile 表格**：每行显示 engine、模拟设备、proxy（凭据隐藏）、timezone/locale 和状态。状态不仅靠颜色还靠形状区分：紫色双线印章加启动时间表示运行中，灰色单线表示启动中，红色划线印章表示启动失败。
 - **筛选与搜索**：按运行状态、有/无 proxy、Chrome engine 筛选（带计数）；按名称或 proxy 搜索。
 - **批量操作**：一次启动、停止或删除多个 profile。
+- **空闲自动释放**：运行中的 profile 在没有 WebSocket client、也没有 noVNC 观看者连接时，默认 60 分钟后自动停止（优雅停止，cookie 正常写入磁盘）。可在 web 面板或通过 `PATCH /api/v1/settings` 修改；设为 `0` 关闭。
 - **MCP server**，让 AI agent（Claude、Cursor……）启动 profile、浏览页面、点击、输入和截图。
 - **Server 模式 + web panel**，适合 VPS 部署：远程管理 profile 并查看其屏幕，由 token 保护。
 - **单容器 Docker。** `docker compose up -d --build` 一步得到 API、web panel、Firefox、Xvfb 和 noVNC 辅助工具；profile、cookie 和日志持久化在 `./data`。
@@ -238,6 +239,7 @@ Claude Desktop 只能启动本地 MCP server：在同一台机器上使用 `foxp
 | `FOXPROFILE_LAUNCH_TIMEOUT` | `90` | API 等待浏览器启动完成的时长（秒） |
 | `FOXPROFILE_HEADLESS` | `false`（server 模式为 `true`） | 后台运行浏览器：`true`、`false` 或 `virtual`（Linux + Xvfb） |
 | `FOXPROFILE_RESTORE_TABS` | `true` | 恢复上次运行时打开的标签页 |
+| `FOXPROFILE_IDLE_RELEASE_MINUTES` | `60` | 空闲释放的初始超时（分钟）；`0` 表示关闭。面板或 `PATCH /api/v1/settings` 保存到 `settings.json` 的值优先 |
 | `FOXPROFILE_API_TOKEN` | *(空)* | API、web panel 和 MCP 共用的 token。API 监听超出 `127.0.0.1` 时必填 |
 | `FOXPROFILE_API_HOST` | `127.0.0.1` | API 监听地址 |
 | `FOXPROFILE_API_PORT` | `8000` | API 端口 |

@@ -5,6 +5,7 @@
 ## [Unreleased]
 
 ### Thêm
+- **空闲自动释放浏览器**：全局设置 `FOXPROFILE_IDLE_RELEASE_MINUTES`（默认 60 分钟，`0` 关闭）作为初始值；有外部 WS client 或 noVNC 观看者连接时保持运行，全部断开后超过设定时间自动调用 `stop_profile`（与手动停止相同的优雅关闭，cookie 正常落盘）。可在 web 面板或 `GET/PATCH /api/v1/settings` 修改，改动保存在 `settings.json`。
 - **Triển khai Docker một container** (`Dockerfile`, `docker-compose.yml`, `docker/entrypoint.sh`): web panel, REST API, MCP, Camoufox, Xvfb và trợ thủ noVNC chạy chung; `./data` giữ `profiles.json`, thư mục từng profile, log, `schema_version.json`, `runtime.json` và `backups/` qua mọi lần rebuild. Có `PUID`/`PGID`, `shm_size: 1g` và font CJK để tab không crash và trang tiếng Trung/Nhật/Hàn không thành ô vuông.
 - **noVNC theo từng profile** (mặc định tắt): profile bật noVNC chạy trên Xvfb ở độ phân giải thật (`FOXPROFILE_NOVNC_RESOLUTION`, mặc định `1280x800x24`), xem tại `/p/<tên>/vnc?token=...`; cần `HEADLESS=virtual`.
 - **Phiên trình duyệt dùng chung qua WebSocket**: mở một cổng `ws://<host>:9300/p/<tên>?token=...`; nhiều client Playwright dùng cùng context với fingerprint, proxy, timezone và cookie của profile, và REST/MCP cũng đi qua chính trình duyệt đó. Thêm `GET /browser/<tên>/ws`, `POST`/`DELETE /browser/<tên>/ws-lock`; trong lúc khóa, launch và thao tác trang trả 409 `profile_busy`. Đóng context bị từ chối; `browser.close()` được trả thành công giả rồi ngắt riêng client đó; muốn kết thúc profile thì gọi stop.

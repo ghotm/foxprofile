@@ -135,22 +135,30 @@ async def vnc_websockify(websocket: WebSocket, name: str, token: str = "") -> No
     port = endpoint[0]
 
     await websocket.accept()
-    async with aiohttp.ClientSession() as session:
-        try:
-            # heartbeat: a vanished client (NAT timeout, network drop) never
-            # sends FIN; without pings the pumps below would block forever and
-            # pin the session and upstream connection until restart.
-            upstream = await session.ws_connect(
-                f"ws://127.0.0.1:{port}/", max_msg_size=0, heartbeat=30
-            )
-        except (aiohttp.ClientError, asyncio.TimeoutError, OSError):
-            await websocket.close(code=1011, reason="noVNC server unavailable")
-            return
-        try:
-            await _bridge(websocket, upstream)
-        finally:
-            with contextlib.suppress(Exception):
-                await upstream.close()
+    # A viewer staring at the screen counts as activity; the idle reaper must
+    # not stop the profile under them. The finally below also covers the early
+    # returns (upstream unavailable) once the connection was accepted.
+    activity = container.activity
+    activity.viewer_join(name)
+    try:
+        async with aiohttp.ClientSession() as session:
+            try:
+                # heartbeat: a vanished client (NAT timeout, network drop) never
+                # sends FIN; without pings the pumps below would block forever and
+                # pin the session and upstream connection until restart.
+                upstream = await session.ws_connect(
+                    f"ws://127.0.0.1:{port}/", max_msg_size=0, heartbeat=30
+                )
+            except (aiohttp.ClientError, asyncio.TimeoutError, OSError):
+                await websocket.close(code=1011, reason="noVNC server unavailable")
+                return
+            try:
+                await _bridge(websocket, upstream)
+            finally:
+                with contextlib.suppress(Exception):
+                    await upstream.close()
+    finally:
+        activity.viewer_leave(name)
 
 
 async def _bridge(websocket: WebSocket, upstream: aiohttp.ClientWebSocketResponse) -> None:

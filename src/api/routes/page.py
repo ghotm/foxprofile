@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 
 from ...services.browser.launcher import BrowserControlError
-from ..dependencies import get_browser_launcher, get_profile_manager
+from ..dependencies import get_activity_tracker, get_browser_launcher, get_profile_manager
 from ..helpers import require_camoufox_engine, require_profile
 from ..schemas.page import (
     CaptchaDetectResponse,
@@ -35,6 +35,7 @@ def _run(
     name: str,
     pm: IProfileManager,
     bl: IBrowserLauncher,
+    tracker,
     action: str,
     params: dict[str, Any] | None = None,
 ) -> Any:
@@ -42,6 +43,9 @@ def _run(
     if bl.is_locked(name):
         # 外部 ws 客户端占用期间，REST/MCP 不插手页面操作。
         raise HTTPException(status_code=409, detail="profile_busy")
+    # A page action from REST/MCP is real activity: reset the idle clock even
+    # though no WebSocket client is attached.
+    tracker.touch(name)
     try:
         return bl.control(name, action, params or {})
     except BrowserControlError as e:
@@ -50,23 +54,26 @@ def _run(
 
 _PM = Depends(get_profile_manager)
 _BL = Depends(get_browser_launcher)
+_AT = Depends(get_activity_tracker)
 
 
 @router.post("/navigate")
-def navigate(name: str, body: NavigateRequest, pm=_PM, bl=_BL) -> dict:
+def navigate(name: str, body: NavigateRequest, pm=_PM, bl=_BL, tracker=_AT) -> dict:
     """Open a URL (http, https or about:) in the active tab."""
-    return _run(name, pm, bl, "navigate", body.model_dump())
+    return _run(name, pm, bl, tracker, "navigate", body.model_dump())
 
 
 @router.post("/back")
-def back(name: str, pm=_PM, bl=_BL) -> dict:
-    return _run(name, pm, bl, "back")
+def back(name: str, pm=_PM, bl=_BL, tracker=_AT) -> dict:
+    return _run(name, pm, bl, tracker, "back")
 
 
 @router.get("/snapshot")
-def snapshot(name: str, max_chars: int = Query(40_000, ge=500, le=200_000), pm=_PM, bl=_BL) -> dict:
+def snapshot(
+    name: str, max_chars: int = Query(40_000, ge=500, le=200_000), pm=_PM, bl=_BL, tracker=_AT
+) -> dict:
     """Accessibility tree of the active tab, the best view for choosing selectors."""
-    return _run(name, pm, bl, "snapshot", {"max_chars": max_chars})
+    return _run(name, pm, bl, tracker, "snapshot", {"max_chars": max_chars})
 
 
 @router.get("/text")
@@ -76,41 +83,42 @@ def text(
     max_chars: int = Query(40_000, ge=500, le=200_000),
     pm=_PM,
     bl=_BL,
+    tracker=_AT,
 ) -> dict:
-    return _run(name, pm, bl, "text", {"selector": selector, "max_chars": max_chars})
+    return _run(name, pm, bl, tracker, "text", {"selector": selector, "max_chars": max_chars})
 
 
 @router.post("/click")
-def click(name: str, body: ClickRequest, pm=_PM, bl=_BL) -> dict:
+def click(name: str, body: ClickRequest, pm=_PM, bl=_BL, tracker=_AT) -> dict:
     """Click the first element matching a Playwright selector (CSS, text=, role=)."""
-    return _run(name, pm, bl, "click", body.model_dump())
+    return _run(name, pm, bl, tracker, "click", body.model_dump())
 
 
 @router.post("/type")
-def type_text(name: str, body: TypeRequest, pm=_PM, bl=_BL) -> dict:
-    return _run(name, pm, bl, "type", body.model_dump())
+def type_text(name: str, body: TypeRequest, pm=_PM, bl=_BL, tracker=_AT) -> dict:
+    return _run(name, pm, bl, tracker, "type", body.model_dump())
 
 
 @router.post("/press")
-def press(name: str, body: PressRequest, pm=_PM, bl=_BL) -> dict:
-    return _run(name, pm, bl, "press", body.model_dump())
+def press(name: str, body: PressRequest, pm=_PM, bl=_BL, tracker=_AT) -> dict:
+    return _run(name, pm, bl, tracker, "press", body.model_dump())
 
 
 @router.post("/click-at")
-def click_at(name: str, body: ClickAtRequest, pm=_PM, bl=_BL) -> dict:
+def click_at(name: str, body: ClickAtRequest, pm=_PM, bl=_BL, tracker=_AT) -> dict:
     """Click viewport coordinates (as on a non-full-page screenshot)."""
-    return _run(name, pm, bl, "click_at", body.model_dump())
+    return _run(name, pm, bl, tracker, "click_at", body.model_dump())
 
 
 @router.post("/keyboard")
-def keyboard_type(name: str, body: KeyboardTypeRequest, pm=_PM, bl=_BL) -> dict:
+def keyboard_type(name: str, body: KeyboardTypeRequest, pm=_PM, bl=_BL, tracker=_AT) -> dict:
     """Type text into the focused element."""
-    return _run(name, pm, bl, "keyboard_type", body.model_dump())
+    return _run(name, pm, bl, tracker, "keyboard_type", body.model_dump())
 
 
 @router.post("/wait")
-def wait_for(name: str, body: WaitRequest, pm=_PM, bl=_BL) -> dict:
-    return _run(name, pm, bl, "wait_for", body.model_dump())
+def wait_for(name: str, body: WaitRequest, pm=_PM, bl=_BL, tracker=_AT) -> dict:
+    return _run(name, pm, bl, tracker, "wait_for", body.model_dump())
 
 
 @router.get("/screenshot", responses={200: {"content": {"image/png": {}}}})
@@ -120,9 +128,10 @@ def screenshot(
     format: str = Query("png", pattern="^(png|json)$"),
     pm=_PM,
     bl=_BL,
+    tracker=_AT,
 ) -> Any:
     """PNG of the active tab; `format=json` returns it base64-encoded with url and title."""
-    result = _run(name, pm, bl, "screenshot", {"full_page": full_page})
+    result = _run(name, pm, bl, tracker, "screenshot", {"full_page": full_page})
     if format == "json":
         return result
     return Response(
@@ -133,46 +142,48 @@ def screenshot(
 
 
 @router.post("/evaluate")
-def evaluate(name: str, body: EvaluateRequest, pm=_PM, bl=_BL) -> dict:
+def evaluate(name: str, body: EvaluateRequest, pm=_PM, bl=_BL, tracker=_AT) -> dict:
     """Run JavaScript in the active tab and return its JSON-serialisable result."""
-    return _run(name, pm, bl, "evaluate", body.model_dump())
+    return _run(name, pm, bl, tracker, "evaluate", body.model_dump())
 
 
 @router.get("/tabs")
-def tabs(name: str, pm=_PM, bl=_BL) -> dict:
-    return _run(name, pm, bl, "tabs")
+def tabs(name: str, pm=_PM, bl=_BL, tracker=_AT) -> dict:
+    return _run(name, pm, bl, tracker, "tabs")
 
 
 @router.post("/tabs")
-def tab_new(name: str, body: TabNewRequest, pm=_PM, bl=_BL) -> dict:
-    return _run(name, pm, bl, "tab_new", body.model_dump())
+def tab_new(name: str, body: TabNewRequest, pm=_PM, bl=_BL, tracker=_AT) -> dict:
+    return _run(name, pm, bl, tracker, "tab_new", body.model_dump())
 
 
 @router.post("/tabs/{index}/select")
-def tab_select(name: str, index: int, pm=_PM, bl=_BL) -> dict:
-    return _run(name, pm, bl, "tab_select", {"index": index})
+def tab_select(name: str, index: int, pm=_PM, bl=_BL, tracker=_AT) -> dict:
+    return _run(name, pm, bl, tracker, "tab_select", {"index": index})
 
 
 @router.delete("/tabs/{index}")
-def tab_close(name: str, index: int, pm=_PM, bl=_BL) -> dict:
-    return _run(name, pm, bl, "tab_close", {"index": index})
+def tab_close(name: str, index: int, pm=_PM, bl=_BL, tracker=_AT) -> dict:
+    return _run(name, pm, bl, tracker, "tab_close", {"index": index})
 
 
 @router.post(
     "/detect-captcha",
     response_model=CaptchaDetectResponse,
 )
-def detect_captcha(name: str, pm=_PM, bl=_BL) -> CaptchaDetectResponse:
+def detect_captcha(name: str, pm=_PM, bl=_BL, tracker=_AT) -> CaptchaDetectResponse:
     """Which supported captcha the active tab currently shows, null when none."""
     require_camoufox_engine(name, pm, "captcha solving")
-    return CaptchaDetectResponse(**_run(name, pm, bl, "detect_captcha"))
+    return CaptchaDetectResponse(**_run(name, pm, bl, tracker, "detect_captcha"))
 
 
 @router.post(
     "/solve-captcha",
     response_model=CaptchaSolveResponse,
 )
-def solve_captcha(name: str, body: CaptchaSolveRequest, pm=_PM, bl=_BL) -> CaptchaSolveResponse:
+def solve_captcha(
+    name: str, body: CaptchaSolveRequest, pm=_PM, bl=_BL, tracker=_AT
+) -> CaptchaSolveResponse:
     """Solve a captcha of `kind` in the active tab; the token is applied in the page."""
     require_camoufox_engine(name, pm, "captcha solving")
-    return CaptchaSolveResponse(**_run(name, pm, bl, "solve_captcha", {"kind": body.kind}))
+    return CaptchaSolveResponse(**_run(name, pm, bl, tracker, "solve_captcha", {"kind": body.kind}))

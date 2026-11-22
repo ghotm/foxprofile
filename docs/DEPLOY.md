@@ -63,6 +63,7 @@ survive a rebuild is there:
 
 ```text
 data/profiles.json                    flat {name: profile} map
+data/settings.json                    panel/REST settings (idle release timeout)
 data/profiles/<name>/                 browser data for one profile: cookies, history, fingerprint
 data/logs/                            daily log files
 data/schema_version.json              {"version": 2}: on-disk data schema
@@ -161,6 +162,10 @@ remote view useless for those sites.
   normal disconnect, and so on).
 - The generated WebSocket URL is plain `ws://`. Keep port `9300` on a trusted
   network or VPN, or terminate TLS in front of it yourself.
+- **Idle release** stops a profile after 60 minutes without a WebSocket client
+  or noVNC viewer (graceful stop, cookies written). Change it in the panel,
+  with `FOXPROFILE_IDLE_RELEASE_MINUTES`, or `PATCH /api/v1/settings`; the
+  saved choice is `/data/settings.json` and `0` disables it.
 
 ### 7. Self-check
 
@@ -217,11 +222,19 @@ FOXPROFILE_API_TOKEN=$TOKEN
 FOXPROFILE_HEADLESS=virtual
 FOXPROFILE_API_HOST=127.0.0.1
 FOXPROFILE_API_PORT=8000
+FOXPROFILE_IDLE_RELEASE_MINUTES=60
 EOF
 chown foxprofile:foxprofile /opt/foxprofile/app/.env && chmod 600 /opt/foxprofile/app/.env
 chmod 750 /opt/foxprofile
 echo "Token: $TOKEN"   # keep it in a password manager
 ```
+
+`FOXPROFILE_IDLE_RELEASE_MINUTES` (default `60`, `0` disables) is only the
+initial value. Changing **Idle release** in the panel, or `PATCH
+/api/v1/settings`, writes `settings.json` next to `profiles.json`; in the
+container that path is `/data/settings.json`, so the choice survives a rebuild.
+Stopping a profile this way is the same graceful path as the Stop button:
+cookies and open tabs are written to disk.
 
 ### 4. Service
 

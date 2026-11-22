@@ -324,9 +324,14 @@ def test_websockify_proxy_enables_a_heartbeat(monkeypatch):
 
             launcher = SimpleNamespace(novnc_endpoint=lambda name: (6081, "secret-token"))
             pm = SimpleNamespace(profiles={"alice": SimpleNamespace(engine="camoufox")})
+            activity = SimpleNamespace(
+                viewer_join=lambda name: None, viewer_leave=lambda name: None
+            )
             self.app = SimpleNamespace(
                 state=SimpleNamespace(
-                    container=SimpleNamespace(browser_launcher=launcher, profile_manager=pm)
+                    container=SimpleNamespace(
+                        browser_launcher=launcher, profile_manager=pm, activity=activity
+                    )
                 )
             )
             self.accepted = False

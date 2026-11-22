@@ -23,13 +23,16 @@ import asyncio
 import contextlib
 import json
 import secrets
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import aiohttp
 from aiohttp import WSCloseCode, web
 
 from ...core.logging import get_logger
 from .ws_protocol import Decision, GuidRegistry, decide
+
+if TYPE_CHECKING:
+    from .idle import ActivityTracker
 
 logger = get_logger("browser.gatekeeper")
 
@@ -63,8 +66,10 @@ def _dict_field(message: dict[str, Any], key: str) -> dict[str, Any] | None:
 class Gatekeeper:
     """Route public WebSocket paths to per-profile Playwright servers."""
 
-    def __init__(self, public_token: str) -> None:
+    def __init__(self, public_token: str, tracker: ActivityTracker | None = None) -> None:
         self._public_token = public_token
+        # Optional so tests and standalone launchers keep working without one.
+        self._tracker = tracker
         self._upstreams: dict[str, str] = {}
         self._clients: dict[str, set[web.WebSocketResponse]] = {}
         self._tasks: set[asyncio.Task[Any]] = set()
@@ -96,6 +101,11 @@ class Gatekeeper:
 
     def external_count(self, name: str) -> int:
         return len(self._clients.get(name, ()))
+
+    def _touch(self, name: str) -> None:
+        """Record client activity for the idle reaper (no-op without a tracker)."""
+        if self._tracker is not None:
+            self._tracker.touch(name)
 
     # -- server lifecycle -------------------------------------------------
 
@@ -180,6 +190,8 @@ class Gatekeeper:
                 clients.discard(ws)
                 if not clients:
                     self._clients.pop(name, None)
+                    # Start the idle clock when the last client leaves.
+                    self._touch(name)
             if task is not None:
                 self._tasks.discard(task)
             logger.info(
@@ -312,9 +324,11 @@ class Gatekeeper:
                             return
                     if not await self._send_text(upstream, message.data):
                         return
+                    self._touch(name)
                 elif message.type is web.WSMsgType.BINARY:
                     if not await self._send_bytes(upstream, message.data):
                         return
+                    self._touch(name)
                 elif message.type in (
                     web.WSMsgType.CLOSE,
                     web.WSMsgType.CLOSING,

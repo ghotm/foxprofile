@@ -19,6 +19,7 @@ from .routes import (
     page_router,
     profiles_router,
     proxy_router,
+    settings_router,
     stream_router,
 )
 from .schemas.common import SuccessResponse
@@ -52,12 +53,15 @@ def create_app(container: Container, self_url: str | None = None) -> FastAPI:
         # WS 模式：守门代理占用唯一对外端口，launcher 把每个 profile 的
         # 上游地址注册进来。非 WS 模式不监听，避免和桌面版抢端口。
         gatekeeper = container.gatekeeper if WS_MODE else None
+        idle_reaper = container.idle_reaper
         if gatekeeper is not None:
             await gatekeeper.start(API_HOST, WS_PORT)
+        await idle_reaper.start()
         try:
             async with mcp_lifespan:
                 yield
         finally:
+            await idle_reaper.stop()
             if gatekeeper is not None:
                 await gatekeeper.stop()
 
@@ -81,6 +85,7 @@ def create_app(container: Container, self_url: str | None = None) -> FastAPI:
     app.include_router(page_router, prefix=API_PREFIX, dependencies=protected)
     app.include_router(proxy_router, prefix=API_PREFIX, dependencies=protected)
     app.include_router(mcp_setup_router, prefix=API_PREFIX, dependencies=protected)
+    app.include_router(settings_router, prefix=API_PREFIX, dependencies=protected)
     # noVNC lives on the root path and authenticates through its query token.
     app.include_router(stream_router)
     app.router.routes.append(mcp_route)

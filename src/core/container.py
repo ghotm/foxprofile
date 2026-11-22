@@ -12,6 +12,8 @@ from .logging import setup_logging
 
 if TYPE_CHECKING:
     from ..services.browser.gatekeeper import Gatekeeper
+    from ..services.browser.idle import ActivityTracker, IdleReaper
+    from .settings import SettingsStore
 
 
 class Container:
@@ -46,13 +48,40 @@ class Container:
         """单端口 WS 守门代理；launcher 与 API lifespan 共用这一实例。"""
         from ..services.browser.gatekeeper import Gatekeeper
 
-        return self._get("gk", lambda: Gatekeeper(API_TOKEN))
+        return self._get("gk", lambda: Gatekeeper(API_TOKEN, self.activity))
 
     @property
     def browser_launcher(self) -> IBrowserLauncher:
         from ..services.browser.launcher import BrowserLauncher
 
-        return self._get("bl", lambda: BrowserLauncher(self.gatekeeper))
+        return self._get("bl", lambda: BrowserLauncher(self.gatekeeper, self.activity))
+
+    @property
+    def settings(self) -> SettingsStore:
+        from .settings import SettingsStore
+
+        return self._get("settings", SettingsStore)
+
+    @property
+    def activity(self) -> ActivityTracker:
+        from ..services.browser.idle import ActivityTracker
+
+        return self._get("activity", ActivityTracker)
+
+    @property
+    def idle_reaper(self) -> IdleReaper:
+        """停掉长时间没有 WS 客户端、也没有 noVNC 观看者的 profile。"""
+        from ..services.browser.idle import IdleReaper
+
+        return self._get(
+            "idle",
+            lambda: IdleReaper(
+                self.activity,
+                self.browser_launcher,
+                self.gatekeeper,
+                lambda: self.settings.idle_release_minutes,
+            ),
+        )
 
     @property
     def proxy_service(self) -> IProxyService:

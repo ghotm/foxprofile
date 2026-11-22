@@ -65,6 +65,7 @@ FoxProfile is free and open source, built in my spare time, and will stay that w
 - **A profile table built for scanning**: every row shows the engine, the emulated device, the proxy (credentials hidden), timezone/locale and the state. States differ in shape as well as colour: a violet double-ruled stamp with the launch time means running, a grey rule means starting, a struck red stamp means the launch failed.
 - **Filters and search**: filter by running, with/without proxy and Chrome engine (with counts); search by name or proxy.
 - **Bulk actions**: launch, stop or delete many profiles at once.
+- **Idle release**: a running profile with no WebSocket client and no noVNC viewer attached is stopped after 60 minutes by default (graceful stop, cookies written to disk). Change the timeout in the panel or through `PATCH /api/v1/settings`; `0` disables it.
 - **MCP server** so AI agents (Claude, Cursor...) can launch profiles, browse, click, type and take screenshots.
 - **Server mode + web panel** for VPS deployments: manage profiles and view their screens remotely, protected by a token.
 - **Docker in one container.** `docker compose up -d --build` gives you the API, web panel, Firefox, Xvfb and the noVNC helpers, with profiles, cookies and logs persisted in `./data`.
@@ -238,6 +239,7 @@ Everything is optional. To override defaults, copy `.env.example` to `.env`.
 | `FOXPROFILE_LAUNCH_TIMEOUT` | `90` | How long the API waits for a browser to finish launching (seconds) |
 | `FOXPROFILE_HEADLESS` | `false` (`true` in server mode) | Hidden browsers: `true`, `false` or `virtual` (Linux + Xvfb) |
 | `FOXPROFILE_RESTORE_TABS` | `true` | Reopen the tabs from the previous run |
+| `FOXPROFILE_IDLE_RELEASE_MINUTES` | `60` | Initial idle-release timeout in minutes; `0` disables. A value saved from the panel or `PATCH /api/v1/settings` (`settings.json`) wins |
 | `FOXPROFILE_API_TOKEN` | *(empty)* | Token for the API, web panel and MCP. Required when the API listens beyond `127.0.0.1` |
 | `FOXPROFILE_API_HOST` | `127.0.0.1` | API host |
 | `FOXPROFILE_API_PORT` | `8000` | API port |
