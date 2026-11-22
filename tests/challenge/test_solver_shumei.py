@@ -457,10 +457,30 @@ def test_exhausted_attempts_are_captcha_required() -> None:
 
 
 def test_exhausted_budget_is_timeout() -> None:
-    """预算耗尽 → ``timeout``（结果窗口被 ``min(4000, remaining)`` 截断）。"""
+    """预算耗尽 → ``timeout``（结果窗口被 ``min(4000, remaining)`` 截断）。
+
+    这里**不**断言点击次数：150ms 的预算在负载高的机器上可能在首次点击前就耗尽，
+    那样 ``clicks`` 为 0、结论仍是 ``timeout``——那是正确行为，不是缺陷。
+    "点一次后走到结果窗口结束"另见下面那条预算更宽的用例。
+    """
     page = _page()
     page.on_click = lambda target: None  # 永不 verified/换图/隐藏
     budget = Budget(150)
+    assert run(shumei_solver.solve_shumei(page, budget, poll_ms=1)) == "timeout"
+    assert len(page.clicks) <= 1
+    assert budget.remaining() == 0
+
+
+def test_one_click_then_the_result_window_runs_to_the_deadline() -> None:
+    """点一次之后，结果窗口一直观察到预算用完，只会有那一次点击。
+
+    预算给得足够宽（1s），保证首次点击一定发生在预算耗尽之前；点击后
+    ``_await_result`` 的窗口是 ``min(4000, remaining)``，会把剩下的时间全部用掉，
+    所以不会出现第二次点击。
+    """
+    page = _page()
+    page.on_click = lambda target: None
+    budget = Budget(1_000)
     assert run(shumei_solver.solve_shumei(page, budget, poll_ms=1)) == "timeout"
     assert len(page.clicks) == 1
     assert budget.remaining() == 0
