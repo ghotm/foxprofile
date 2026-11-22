@@ -40,8 +40,8 @@ Open source (MIT), runs on the user's own machine or VPS, no account and no per-
 
 - Name: **FoxProfile**. Keep it.
 - Logo: the fox icon in `src/assets/icon.png` (and `icon.ico`). Keep it.
-- Language: Vietnamese is the default UI language, with English available.
-- Terminology: keep industry terms in English inside Vietnamese copy (profile, proxy, cookie, fingerprint, engine, timezone, locale, headless, API, MCP...) because users read them more easily than translations.
+- Language: Chinese is the default UI language, with English available.
+- Terminology: keep industry terms in English inside Chinese copy (profile, proxy, cookie, fingerprint, engine, timezone, locale, headless, API, MCP...) because users read them more easily than translations.
 
 ## Evidence on Hand
 

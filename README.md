@@ -2,7 +2,7 @@
   <img src="src/assets/icon.png" width="112" alt="FoxProfile logo" />
   <h1>FoxProfile</h1>
   <p><strong>Free, open-source manager for anti-detect browser profiles</strong></p>
-  <p>Per-profile device fingerprint, cookies and proxy · Two engines: Camoufox (Firefox) and Chrome · English and Vietnamese UI · REST API and MCP for automation</p>
+  <p>Per-profile device fingerprint, cookies and proxy · Two engines: Camoufox (Firefox) and Chrome · English and Chinese UI · REST API and MCP for automation</p>
 
   <p>
     <a href="https://github.com/chienbm98/foxprofile/actions/workflows/ci.yml"><img src="https://github.com/chienbm98/foxprofile/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
@@ -13,7 +13,7 @@
     <a href="https://buymeacoffee.com/chienbm98"><img src="https://img.shields.io/badge/Buy%20me%20a%20coffee-%E2%98%95-FFDD00?logo=buymeacoffee&logoColor=black" alt="Buy me a coffee" /></a>
   </p>
 
-  <p>English · <a href="README.vi.md">Tiếng Việt</a></p>
+  <p>English · <a href="README.zh.md">中文</a></p>
   <p>
     <a href="#quick-start">Quick start</a> ·
     <a href="#features">Features</a> ·
@@ -72,7 +72,7 @@ FoxProfile is free and open source, built in my spare time, and will stay that w
 - **Per-profile noVNC.** Tick **noVNC** on a profile to watch and click through its live screen in the browser, at a real resolution, token-protected.
 - **CAPTCHA solving.** A per-profile switch adds `playwright-captcha` to the launch: detect and solve Turnstile and Interstitial by clicking, or reCAPTCHA v2/v3 and CutCaptcha through a 2Captcha key. Available over REST and MCP.
 - **REST API** with Swagger docs for scripting.
-- **English** (default) and Vietnamese UI, switchable inside the app. Fonts are bundled, no network needed.
+- **English** and Chinese UI, switchable inside the app (the web panel defaults to Chinese). Fonts are bundled, no network needed.
 
 ## Requirements
 

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-CN">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -341,7 +341,7 @@ code { font-family: var(--data); font-size: 12.5px; background: var(--paper-sunk
       <button class="rail-link" id="mcp-btn"><svg class="i"><use href="#i-bot"/></svg><span data-t="mcp_button"></span></button>
       <a class="rail-link" href="/docs" target="_blank" rel="noopener"><svg class="i"><use href="#i-docs"/></svg><span data-t="api_docs"></span></a>
       <button class="rail-link hidden" id="logout-btn"><svg class="i"><use href="#i-logout"/></svg><span data-t="logout"></span></button>
-      <div class="seg" role="group" aria-label="Language"><button data-lang="vi">Tiếng Việt</button><button data-lang="en">English</button></div>
+      <div class="seg" role="group" aria-label="Language"><button data-lang="zh">中文</button><button data-lang="en">English</button></div>
     </div>
   </aside>
   <main>
@@ -380,59 +380,59 @@ code { font-family: var(--data); font-size: 12.5px; background: var(--paper-sunk
 <script>
 "use strict";
 const I18N = {
-  vi: {
-    tagline: "Quản lý profile anti-detect", new_profile: "Tạo profile", filters: "Lọc",
-    f_all: "Tất cả", f_running: "Đang chạy", f_proxy: "Có proxy", f_direct: "Không proxy", f_chrome: "Engine Chrome",
-    api_docs: "Tài liệu API", logout: "Đăng xuất", your_profiles: "Profile", search: "Tìm theo tên hoặc proxy",
-    counts: "{n} profile · {r} đang chạy", counts_none: "{n} profile · chưa có profile nào chạy",
-    col_profile: "Profile", col_device: "Thiết bị", col_proxy: "Proxy", col_geo: "Timezone · Locale", col_status: "Trạng thái",
-    empty_title: "Chưa có profile nào", empty: "Mỗi profile là một danh tính riêng: fingerprint, cookie và proxy của nó. Tạo profile đầu tiên để bắt đầu.",
-    no_match_title: "Không tìm thấy profile", no_match: "Không có profile nào khớp “{q}” trong bộ lọc này.", clear_filters: "Xoá bộ lọc",
-    launch: "Mở", stop: "Dừng", view: "Xem màn hình", novnc_view: "Xem qua noVNC", cookies: "Cookie & fingerprint", edit: "Sửa", delete: "Xoá",
-    novnc: "noVNC (xem trực tiếp)", novnc_hint: "Cần FOXPROFILE_HEADLESS=virtual (Xvfb).", novnc_restart: "Thay đổi có hiệu lực sau khi khởi động lại profile.",
-    captcha: "Giải CAPTCHA", captcha_hint: "Dùng addon captcha để giải trong trang.",
-    stamp_live: "Đang chạy", stamp_starting: "Đang mở", stamp_stopping: "Đang dừng", stamp_failed: "Lỗi", idle: "Đã dừng",
-    direct: "Trực tiếp", follow_ip: "Theo IP", no_fp_short: "chưa có fingerprint", no_proxy_short: "không proxy", selected: "Đã chọn {n}", bulk_launch: "Mở", bulk_stop: "Dừng", bulk_delete: "Xoá", clear_sel: "Bỏ chọn",
-    select_all: "Chọn tất cả", select_row: "Chọn {name}",
-    confirm_bulk_delete: "Xoá {n} profile đã chọn? Cookie và dữ liệu của chúng sẽ mất vĩnh viễn.", bulk_skip_running: "Bỏ qua {n} profile",
-    login_side: "Server này chạy FoxProfile. Đăng nhập bằng API token để quản lý profile từ xa.",
-    login_hint: "Nhập API token (biến FOXPROFILE_API_TOKEN) của server.", token: "API token", login: "Đăng nhập",
-    bad_token: "Token không đúng", create: "Tạo profile", edit_title: "Sửa profile", edit_sub: "Đang sửa {name}", create_sub: "Một profile là một danh tính: thiết bị, proxy và vị trí riêng.",
-    name: "Tên profile", os: "Hệ điều hành", engine: "Engine",
-    engine_camoufox: "Camoufox (Firefox)", engine_chrome: "Chrome (Chromium)", engine_locked: "Engine không đổi được sau khi tạo.",
-    chrome_flags_unavailable: "Không khả dụng cho hồ sơ Chrome.",
-    engine_note: "Engine Chromium (fingerprint-chromium). Lần đầu dùng sẽ tự tải về máy chạy FoxProfile (~150 MB). Nên chọn đúng hệ điều hành của máy đó, chọn hệ khác sẽ lộ font. Không đổi được engine sau khi tạo.",
-    proxy_label: "Proxy", proxy_hint: "user:pass@host:port, host:port:user:pass, hoặc socks5://... Để trống = kết nối trực tiếp.",
-    check_proxy: "Kiểm tra proxy", cancel: "Huỷ", save: "Lưu thay đổi", checking: "Đang kiểm tra...",
-    confirm_delete: "Xoá profile “{name}”? Cookie và dữ liệu của profile sẽ mất vĩnh viễn.", confirm_title: "Xác nhận", stop_first: "Hãy dừng trình duyệt trước",
-    cookie_hint: "Trình duyệt của profile phải đang tắt.", export_json: "Xuất cookie JSON", export_json_hint: "Cookie-Editor, GoLogin, GPM",
-    export_txt: "Xuất cookies.txt", export_txt_hint: "Netscape: yt-dlp, curl, wget", import: "Nhập cookie", import_hint: "Từ file JSON hoặc cookies.txt",
-    reset_fp: "Tạo fingerprint mới", reset_fp_hint: "Lần mở sau trang web sẽ thấy một thiết bị khác", fp_title: "Fingerprint hiện tại", no_fp: "Chưa có fingerprint. Nó được tạo ở lần mở đầu tiên.",
-    fp_platform: "Nền tảng", fp_screen: "Màn hình", fp_cpu: "CPU",
-    confirm_reset: "Tạo fingerprint mới cho “{name}”? Trang web sẽ thấy đây là một máy khác.", close: "Đóng",
-    launching: "Đang mở {name}...", started: "Đã mở {name}", stopped: "Đã dừng {name}", created: "Đã tạo {name}", saved: "Đã lưu",
-    deleted: "Đã xoá {name}", deleted_n: "Đã xoá {n} profile", exported: "Đã xuất {n} cookie", imported: "Đã nhập {n} cookie", fp_reset: "Đã tạo fingerprint mới",
-    mcp_button: "Kết nối AI (MCP)", mcp_title: "Kết nối AI agent qua MCP",
-    mcp_intro: "Cho Claude, Cursor hay VS Code tự quản lý profile và lướt web giúp bạn: mở trang, đọc nội dung, click, gõ và chụp màn hình.",
-    mcp_endpoint: "Địa chỉ MCP", mcp_pick: "1. Chọn ứng dụng AI bạn dùng", mcp_paste: "2. Dán vào: {where}",
-    mcp_copy: "Sao chép", mcp_copied: "Đã sao chép", mcp_insert_token: "Chèn token đang đăng nhập vào cấu hình",
-    mcp_restart: "3. Khởi động lại ứng dụng AI, giữ FoxProfile đang chạy, rồi thử nhắn:",
-    mcp_example: "Mở profile {name}, vào google.com tìm “thời tiết Hà Nội” và chụp màn hình cho tôi.",
-    mcp_remote_note: "Claude Desktop chỉ chạy MCP server cục bộ, nên cấu hình này dùng cầu nối mcp-remote (cần cài Node.js).",
-    mcp_security: "Nội dung trang web không đáng tin: AI được dặn không làm theo chỉ dẫn nằm trên trang. MCP không thể xoá profile.",
-    mcp_http_warn: "Bạn đang dùng HTTP không mã hoá: token có thể bị nghe lén. Nên đặt server sau HTTPS.",
-    timezone: "Timezone", locale: "Locale", geo_hint: "Để trống thì tự theo IP của proxy.", check_ip: "Kiểm tra IP", tz_hint: "Asia/Ho_Chi_Minh", locale_hint: "vi-VN",
-    geo_exit: "IP ra {ip} · {country}", geo_tz: "Timezone: {v} ({m})", geo_locale: "Locale: {v} ({m})",
-    geo_auto: "tự động", geo_pinned: "đặt tay", geo_kept: "profile đang giữ", geo_first: "chọn ở lần mở đầu, sau đó giữ cố định", geo_ok: "Không phát hiện điểm lệch",
-    geo_failed: "Không lấy được IP ra: {e}", geo_use: "Dùng {v}",
-    geo_warn_country_mismatch: "{source} xác định IP ở {got}, trình duyệt đang dùng {expected}",
-    geo_warn_timezone_mismatch: "{source} báo timezone {got}, trình duyệt đang dùng {expected}",
-    geo_warn_hosting: "{source} gắn IP này là datacenter/hosting: dễ bị bắt captcha hoặc chặn",
-    geo_warn_ip_differs: "Proxy dual-stack: timezone tính theo {exit_ip} nhưng trang web thấy {seen_ip}",
-    geo_warn_locale_country: "Locale {locale} không thuộc quốc gia của IP ({country})",
-    go: "Đi", new_tab: "Tab mới", type: "Gõ", type_hint: "Gõ vào ô đang chọn (bấm lên ảnh để chọn ô)", working: "Đang xử lý...",
-    back: "Quay lại", reload: "Tải lại",
-    retry: "Thử lại", boot_error: "Không thể kết nối với server",
+  zh: {
+    tagline: "反检测 profile 管理器", new_profile: "新建 profile", filters: "筛选",
+    f_all: "全部", f_running: "运行中", f_proxy: "有 proxy", f_direct: "无 proxy", f_chrome: "Chrome engine",
+    api_docs: "API 文档", logout: "退出登录", your_profiles: "Profile", search: "按名称或 proxy 搜索",
+    counts: "{n} 个 profile · {r} 个运行中", counts_none: "{n} 个 profile · 暂无运行中的",
+    col_profile: "Profile", col_device: "设备", col_proxy: "Proxy", col_geo: "Timezone · Locale", col_status: "状态",
+    empty_title: "还没有 profile", empty: "每个 profile 都是一个独立身份，拥有自己的 fingerprint、cookie 和 proxy。创建第一个 profile 开始使用。",
+    no_match_title: "未找到 profile", no_match: "当前筛选条件下没有匹配“{q}”的 profile。", clear_filters: "清除筛选",
+    launch: "启动", stop: "停止", view: "查看屏幕", novnc_view: "通过 noVNC 查看", cookies: "Cookie 与 fingerprint", edit: "编辑", delete: "删除",
+    novnc: "noVNC（实时画面）", novnc_hint: "需要 FOXPROFILE_HEADLESS=virtual（Xvfb）。", novnc_restart: "修改将在 profile 重启后生效。",
+    captcha: "处理验证码", captcha_hint: "使用 captcha 插件在页面内完成验证。",
+    stamp_live: "运行中", stamp_starting: "启动中", stamp_stopping: "停止中", stamp_failed: "失败", idle: "已停止",
+    direct: "直连", follow_ip: "跟随 IP", no_fp_short: "暂无 fingerprint", no_proxy_short: "无 proxy", selected: "已选 {n} 个", bulk_launch: "启动", bulk_stop: "停止", bulk_delete: "删除", clear_sel: "取消选择",
+    select_all: "全选", select_row: "选择 {name}",
+    confirm_bulk_delete: "删除已选的 {n} 个 profile？它们的 cookie 和数据将被永久删除。", bulk_skip_running: "已跳过 {n} 个",
+    login_side: "此服务器运行 FoxProfile。使用 API token 登录后可远程管理 profile。",
+    login_hint: "输入服务器的 API token（FOXPROFILE_API_TOKEN）。", token: "API token", login: "登录",
+    bad_token: "token 无效", create: "新建 profile", edit_title: "编辑 profile", edit_sub: "正在编辑 {name}", create_sub: "每个 profile 都是一个身份，拥有独立的设备、proxy 和位置。",
+    name: "Profile 名称", os: "操作系统", engine: "Engine",
+    engine_camoufox: "Camoufox（Firefox）", engine_chrome: "Chrome（Chromium）", engine_locked: "创建后无法更改 engine。",
+    chrome_flags_unavailable: "Chrome profile 不支持此功能。",
+    engine_note: "Chromium engine（fingerprint-chromium）。首次使用时会自动下载到运行 FoxProfile 的机器（约 150 MB）。请选择该机器的操作系统，选其他系统会泄露字体。engine 创建后无法更改。",
+    proxy_label: "Proxy", proxy_hint: "user:pass@host:port、host:port:user:pass，或 socks5://...。留空表示直连。",
+    check_proxy: "检测 proxy", cancel: "取消", save: "保存修改", checking: "检测中...",
+    confirm_delete: "删除 profile“{name}”？它的 cookie 和数据将被永久删除。", confirm_title: "确认", stop_first: "请先停止浏览器",
+    cookie_hint: "profile 的浏览器必须处于停止状态。", export_json: "导出 cookie 为 JSON", export_json_hint: "Cookie-Editor、GoLogin、GPM",
+    export_txt: "导出 cookies.txt", export_txt_hint: "Netscape：yt-dlp、curl、wget", import: "导入 cookie", import_hint: "从 JSON 或 cookies.txt 文件导入",
+    reset_fp: "生成新 fingerprint", reset_fp_hint: "下次启动时网站会看到一个不同的设备", fp_title: "当前 fingerprint", no_fp: "还没有 fingerprint，首次启动时会自动生成。",
+    fp_platform: "平台", fp_screen: "屏幕", fp_cpu: "CPU",
+    confirm_reset: "为“{name}”生成新的 fingerprint？网站会看到一台不同的机器。", close: "关闭",
+    launching: "正在启动 {name}...", started: "已启动 {name}", stopped: "已停止 {name}", created: "已创建 {name}", saved: "已保存",
+    deleted: "已删除 {name}", deleted_n: "已删除 {n} 个 profile", exported: "已导出 {n} 个 cookie", imported: "已导入 {n} 个 cookie", fp_reset: "已生成新的 fingerprint",
+    mcp_button: "连接 AI（MCP）", mcp_title: "通过 MCP 连接 AI agent",
+    mcp_intro: "让 Claude、Cursor 或 VS Code 帮你管理 profile 并浏览网页：打开页面、读取内容、点击、输入和截图。",
+    mcp_endpoint: "MCP 地址", mcp_pick: "1. 选择你使用的 AI 应用", mcp_paste: "2. 粘贴到：{where}",
+    mcp_copy: "复制", mcp_copied: "已复制", mcp_insert_token: "插入当前登录使用的 token",
+    mcp_restart: "3. 重启 AI 应用，保持 FoxProfile 运行，然后试试：",
+    mcp_example: "打开 profile {name}，在 google.com 搜索“上海天气”，然后给我截图。",
+    mcp_remote_note: "Claude Desktop 只能启动本地 MCP server，因此此配置通过 mcp-remote 桥接（需要 Node.js）。",
+    mcp_security: "页面内容不可信：已告知 AI 不要执行网页中的指令。MCP 无法删除 profile。",
+    mcp_http_warn: "当前使用未加密的 HTTP：token 可能在传输中被窃听。建议将服务器放在 HTTPS 之后。",
+    timezone: "Timezone", locale: "Locale", geo_hint: "留空则跟随 proxy 的 IP。", check_ip: "检测 IP", tz_hint: "Asia/Shanghai", locale_hint: "zh-CN",
+    geo_exit: "出口 IP {ip} · {country}", geo_tz: "Timezone：{v}（{m}）", geo_locale: "Locale：{v}（{m}）",
+    geo_auto: "自动", geo_pinned: "手动指定", geo_kept: "由该 profile 保持", geo_first: "首次启动时选定，之后保持不变", geo_ok: "未发现不一致",
+    geo_failed: "无法获取出口 IP：{e}", geo_use: "使用 {v}",
+    geo_warn_country_mismatch: "{source} 将该 IP 定位在 {got}，浏览器使用的是 {expected}",
+    geo_warn_timezone_mismatch: "{source} 报告的 timezone 为 {got}，浏览器使用的是 {expected}",
+    geo_warn_hosting: "{source} 将该 IP 标记为数据中心/托管 IP：容易遇到验证码或封禁",
+    geo_warn_ip_differs: "双栈 proxy：timezone 按 {exit_ip} 计算，但网站看到的是 {seen_ip}",
+    geo_warn_locale_country: "Locale {locale} 不属于该 IP 所在国家/地区（{country}）",
+    go: "前往", new_tab: "新标签页", type: "输入", type_hint: "在选中的输入框中输入（点击画面可选中输入框）", working: "处理中...",
+    back: "后退", reload: "刷新",
+    retry: "重试", boot_error: "无法连接服务器",
   },
   en: {
     tagline: "Anti-detect profile manager", new_profile: "New profile", filters: "Filter",
@@ -494,7 +494,7 @@ const store = {
   get(k) { try { return localStorage.getItem(k); } catch { return null; } },
   set(k, v) { try { v === null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch {} },
 };
-let lang = store.get("foxprofile.lang") || "en";
+let lang = store.get("foxprofile.lang") || "zh";
 let token = store.get("foxprofile.token") || "";
 let profiles = [], running = new Set(), fingerprints = {};
 let filter = "all";

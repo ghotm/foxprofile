@@ -240,7 +240,7 @@ The palette is paper and ink with a deep green cover. One warm action colour sit
 **UI Font:** Be Vietnam Pro (with system-ui, -apple-system, Segoe UI, sans-serif), bundled locally at 400/500/600/700.
 **Data Font:** JetBrains Mono (with ui-monospace, SF Mono, Consolas, monospace), bundled as a variable font.
 
-**Character:** Be Vietnam Pro is a clean geometric sans that renders Vietnamese diacritics properly, and it carries all the human language. JetBrains Mono sets anything a machine produced, the way a passport sets its machine-readable zone: proxy host:port, scheme, timezone, locale, screen and CPU, OS badge, nav counts, stamp text and code.
+**Character:** Be Vietnam Pro is a clean geometric sans that carries all the human language; Chinese copy falls back to the system sans in the stack (system-ui, -apple-system, Segoe UI) because the bundled font ships no CJK glyphs. JetBrains Mono sets anything a machine produced, the way a passport sets its machine-readable zone: proxy host:port, scheme, timezone, locale, screen and CPU, OS badge, nav counts, stamp text and code.
 
 ### Hierarchy
 - **Headline** (700, 26px, 1.2, -0.02em): the page title (`Profile`) and the login heading (24px).
@@ -320,7 +320,7 @@ Buttons are solid and quiet. The fill colour says what kind of action it is.
 - **Desktop difference:** Flet dropdowns cannot go below 48px, so desktop text fields keep Material's 48px height to stay aligned with them. Desktop labels sit above the fields as separate text rather than floating.
 
 ### Navigation (the cover rail)
-- From top to bottom: brand (fox mark, `FoxProfile` at 18px/700, subtitle in cover-muted), a full-width orange Create button, the filter list (`Tất cả`, `Đang chạy`, `Có proxy`, `Không proxy`, `Engine Chrome`), MCP and API links, and the language segment (`Tiếng Việt` / `English`).
+- From top to bottom: brand (fox mark, `FoxProfile` at 18px/700, subtitle in cover-muted), a full-width orange Create button, the filter list (`Tất cả`, `Đang chạy`, `Có proxy`, `Không proxy`, `Engine Chrome`), MCP and API links, and the language segment (`中文` / `English`).
 - Filter items are 36px tall with 7px corners, in cover-ink at 500. Hover fills them with cover-deep. The active item is a cover-ink pill with cover-coloured 600 text. Counts are right-aligned in mono.
 - On desktop, the rail also holds a collapsible activity log (`Nhật ký hoạt động`) on cover-deep.
 
@@ -347,7 +347,7 @@ The entry stamp is the profile's state, marked like a rubber stamp on a passport
 - **Do** set proxy, IP, timezone, locale, screen, fingerprint and counts in JetBrains Mono with tabular figures.
 - **Do** encode state by stamp form (double, single, struck, none) as well as ink.
 - **Do** separate surfaces with hairline rules and paper tones instead of shadows.
-- **Do** keep industry terms in English inside Vietnamese copy (profile, proxy, cookie, engine, fingerprint).
+- **Do** keep industry terms in English inside Chinese copy (profile, proxy, cookie, engine, fingerprint).
 
 ### Don't:
 - **Don't** build the dark card dashboard this world refuses: no dark-mode card grid, no coloured OS tiles, no orange-on-black.
