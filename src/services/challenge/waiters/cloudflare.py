@@ -1,8 +1,9 @@
 """Cloudflare 间歇页（interstitial）等待器。
 
-对应源实现 ``challengeWait.ts:waitForChallengeResolution``，但**不含点击链路**
-（shadow DOM / frame / 坐标 / 键盘四段式属于 M3）：
-这里只做"看页面是否还是挑战页"，等 CF 自己的 JS 把 clearance 发下来。
+对应源实现 ``challengeWait.ts:waitForChallengeResolution``。本模块**不含点击链路**
+（shadow DOM / frame / 坐标 / 键盘四段在 ``cloudflare_click.py``）：
+这里只做"看页面是否还是挑战页"，等 CF 自己的 JS 把 clearance 发下来。调用方可以
+通过 ``click`` 回调把点击链路挂进来，等待器只在"判定仍挑战"时按间隔驱动它。
 
 判定与源实现一致：
 - 标题命中 ``just a moment`` 一类、URL 在 ``/cdn-cgi/challenge*`` 上、或
@@ -19,7 +20,9 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
+
+from src.core.logging import get_logger
 
 from ..budget import Budget
 from ..detect import (
@@ -34,6 +37,8 @@ from .base import WaitPage, elapsed_ms, hostname_of, load_timeout, quietly, valu
 # 子串匹配会把 "My blog: just a moment of silence" 这类普通页面误判成挑战页。
 _CF_CHALLENGE_URL = re.compile(r"/cdn-cgi/challenge-platform|/cdn-cgi/challenge/", re.IGNORECASE)
 
+logger = get_logger("challenge.cloudflare")
+
 
 async def wait_cloudflare(
     page: WaitPage,
@@ -45,8 +50,15 @@ async def wait_cloudflare(
     poll_ms: int = 300,
     stable_polls: int = 2,
     clearance_grace_ms: int = 5000,
+    click: Callable[[], Awaitable[object]] | None = None,
+    click_interval_ms: int = 3000,
 ) -> Resolution:
-    """等 Cloudflare 挑战消失；返回 ``ok`` / ``ip-blocked`` / ``timeout``。"""
+    """等 Cloudflare 挑战消失；返回 ``ok`` / ``ip-blocked`` / ``timeout``。
+
+    ``click`` 是可选的点击回调（通常包装 ``click_cloudflare``）：只在当前判定仍是
+    挑战页时驱动，首次活跃观测立即尝试一次，之后每 ``click_interval_ms`` 一次；
+    回调的返回值/异常只进 debug 日志，不参与 ``Resolution`` 判定。
+    """
     if budget.expired():
         return "timeout"
 
@@ -58,6 +70,9 @@ async def wait_cloudflare(
     clearance_at: float | None = None
     clearance_value: str | None = None
     recovery_attempted = False
+    # 源实现的 ``lastClickAttempt`` 初值为 0，而时钟是 epoch 毫秒，因此首次活跃
+    # 观测就会尝试；这里用负间隔复刻同样的"首轮立即点一次"。
+    last_click = -click_interval_ms
 
     while not budget.expired():
         try:
@@ -128,6 +143,19 @@ async def wait_cloudflare(
                 ):
                     # 带 clearance 重导航后仍是挑战页：站点没接受这次求解。
                     return "ip-blocked"
+
+        # 只在"仍判定为挑战中"时驱动点击，并按 ``click_interval_ms`` 节流；
+        # 点击链路只负责"点一下"，通过与否仍由上面的终态证据判定。
+        if click is not None and active and not budget.expired():
+            now = elapsed_ms(budget)
+            if now - last_click >= click_interval_ms:
+                last_click = now
+                try:
+                    segment = await click()
+                except Exception as exc:  # 点击链路异常不能拖垮等待器
+                    logger.debug("cloudflare click attempt failed: %s", type(exc).__name__)
+                else:
+                    logger.debug("cloudflare click attempt: %s", segment)
 
         await budget.sleep(poll_ms)
 
