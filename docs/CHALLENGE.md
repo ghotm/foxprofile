@@ -28,7 +28,7 @@ curl -X POST http://127.0.0.1:8000/api/v1/browser/tiktok-us-02/page/navigate \
 
 Cloudflare 间歇页需要真的点那个复选框。这条路依赖启动层加固，代价是 `page.evaluate` 获得更高权限，因此做成了 **per-profile、默认关闭** 的开关：
 
-- Web 面板编辑 profile → 勾选「点击加固」（`click_stealth`）。
+- Web 面板编辑 profile → 勾选「挑战点击读取 closed shadow root」（`click_stealth`）。
 - 或 REST `PATCH /api/v1/profiles/{name}` → `{"click_stealth": true}`。
 - **改完要重启该 profile 的浏览器**才生效。
 
