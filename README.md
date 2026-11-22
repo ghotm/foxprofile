@@ -373,7 +373,7 @@ Without the parameter the body is exactly what it was before. `challenge` is pre
 
 This batch waits out Cloudflare interstitials, Imperva, Akamai, DDoS-Guard, AWS WAF, DataDome and Anubis. The Cloudflare click needs `click_stealth` on the profile; with it off the wait still runs but no click is attempted. A standalone Turnstile widget, ALTCHA, Friendly Captcha, CAP, hCaptcha, reCAPTCHA, Shumei and DuckDuckGo answer `captcha-required` straight away; GeeTest is not a separate challenge type and is not solved yet either. Solvers for those arrive in a later batch.
 
-The 45 seconds start after `goto`, so a slow page adds to the total; a request that outlives the 60-second page-action timeout ends as a 504 instead of returning a `challenge`. MCP's `browser_navigate(profile, url)` does not expose `handle_challenge` yet.
+The 45 seconds start after `goto`, so a slow page adds to the total. This action alone gets a 90-second page-action timeout (all other actions keep 60); a request still outliving it ends as a 504 instead of returning a `challenge`. MCP's `browser_navigate(profile, url)` does not expose `handle_challenge` yet.
 
 ```bash
 # Wait out a challenge instead of getting the wall page

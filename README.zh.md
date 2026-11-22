@@ -371,7 +371,7 @@ curl "http://127.0.0.1:8000/api/v1/profiles/tiktok-us-02/cookies?format=netscape
 
 本批实际等待 Cloudflare 间歇页、Imperva、Akamai、DDoS-Guard、AWS WAF、DataDome 和 Anubis。Cloudflare 的点击需要 profile 开启 `click_stealth`；未开启时仍会等待，但不会尝试点击。独立的 Turnstile widget、ALTCHA、Friendly Captcha、CAP、hCaptcha、reCAPTCHA、数美和 DuckDuckGo 直接返回 `captcha-required`；GeeTest 不是独立的 challenge 类型，本批同样不求解。这些 solver 会在后续批次接入。
 
-45 秒预算从 `goto` 结束后才开始，因此慢页面会叠加总耗时；如果整个请求超过页面动作的 60 秒超时，会以 504 结束，而不是返回 `challenge`。MCP 的 `browser_navigate(profile, url)` 本批尚未暴露 `handle_challenge`。
+45 秒预算从 `goto` 结束后才开始，因此慢页面会叠加总耗时。只有这一个动作放宽到 90 秒页面动作超时（其余动作仍是 60 秒）；若仍超出，会以 504 结束，而不是返回 `challenge`。MCP 的 `browser_navigate(profile, url)` 本批尚未暴露 `handle_challenge`。
 
 ```bash
 # 等待挑战通过，而不是拿到墙页

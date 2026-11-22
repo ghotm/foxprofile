@@ -234,8 +234,13 @@ def test_route_forwards_handle_challenge_to_the_controller() -> None:
         def is_locked(self, name: str) -> bool:
             return False
 
-        def control(self, name: str, action: str, params: dict):
-            self.launched = {"name": name, "action": action, "params": params}
+        def control(self, name: str, action: str, params: dict, timeout: float = 60):
+            self.launched = {
+                "name": name,
+                "action": action,
+                "params": params,
+                "timeout": timeout,
+            }
             return {"url": "https://example.com", "title": "T"}
 
     class Tracker:
@@ -255,4 +260,31 @@ def test_route_forwards_handle_challenge_to_the_controller() -> None:
             "wait_until": "load",
             "handle_challenge": True,
         },
+        "timeout": 90,
     }
+
+
+def test_route_keeps_the_default_timeout_without_handling() -> None:
+    """不处理挑战时沿用 60 秒默认动作超时，不因本改动放宽所有动作。"""
+
+    class PM:
+        profiles = {"p": Profile(name="p")}
+
+    class BL:
+        timeout: float | None = None
+
+        def is_locked(self, name: str) -> bool:
+            return False
+
+        def control(self, name: str, action: str, params: dict, timeout: float = 60):
+            self.timeout = timeout
+            return {"url": "https://example.com", "title": "T"}
+
+    class Tracker:
+        def touch(self, name: str) -> None:
+            pass
+
+    bl = BL()
+    page_routes.navigate("p", NavigateRequest(url="example.com"), pm=PM(), bl=bl, tracker=Tracker())
+
+    assert bl.timeout == 60
