@@ -1,4 +1,4 @@
-"""Friendly Captcha widget 求解器的离线测试（TDD 红阶段）。
+"""Friendly Captcha widget 求解器的离线测试。
 
 fake page 只实现 ``evaluate`` 与 ``locator``（``content`` 也允许，但实现用不到）；
 未知属性访问直接抛 ``AssertionError``，因此实现若试图写 DOM（``fill``/``evaluate``
@@ -10,6 +10,7 @@ fake page 只实现 ``evaluate`` 与 ``locator``（``content`` 也允许，但�
   input[name="frc-captcha-response"]``；
 * ``:10-29`` 成功判据：input 值 > 20 且不以 ``.`` 开头，或 ``frcWidget.getState()
   === "completed"`` 且 response 合格；
+* ``:31-52``、``:62`` 有界等待 widget 挂载（最多 3s、250ms 一次）；
 * ``:65-84`` v2 只调一次 ``frcWidget.start()``；
 * ``:100-110`` v1 只点 ``.frc-captcha .frc-button``，**从不写回 input**；
 * ``friendlyCaptchaPow.ts:72-79`` 本地解的提交形态
@@ -22,8 +23,11 @@ import asyncio
 import base64
 import math
 import threading
+import time
 from dataclasses import dataclass
 from typing import Any
+
+import pytest
 
 from src.services.challenge.budget import Budget
 from src.services.challenge.solvers import friendly as friendly_solver
@@ -49,9 +53,22 @@ def _state(
     present: bool = True,
     verified: bool = False,
     can_start: bool = False,
+    legacy: bool = False,
     puzzle: str = "",
 ) -> dict[str, object]:
-    return {"present": present, "verified": verified, "canStart": can_start, "puzzle": puzzle}
+    return {
+        "present": present,
+        "verified": verified,
+        "canStart": can_start,
+        "hasLegacyControl": legacy,
+        "puzzle": puzzle,
+    }
+
+
+@pytest.fixture(autouse=True)
+def _short_discovery(monkeypatch: pytest.MonkeyPatch) -> None:
+    """把"等 widget 挂载"的窗口压到 30ms（真实值是源里的 3s，测试里不值得真等）。"""
+    monkeypatch.setattr(friendly_solver, "_DISCOVERY_MS", 30)
 
 
 @dataclass
@@ -175,13 +192,80 @@ def test_start_that_throws_does_not_crash_the_solver():
     assert page.start_calls == 1
 
 
-def test_absent_widget_is_captcha_required_without_burning_the_budget():
+# ---------------------------------------------------------------- 发现窗口
+
+
+def test_v2_widget_mounted_later_is_still_started():
+    """``friendlyCaptcha.ts:62``：widget 异步挂上时，先等 start() 就绪。"""
+    page = _FakePage(
+        [
+            _state(present=False),
+            _state(present=False),
+            _state(can_start=True),
+            _state(can_start=True, verified=True),
+        ]
+    )
+    assert run(solve_friendly(page, Budget(500), poll_ms=1)) == "ok"
+    assert page.start_calls == 1
+    assert page.probe_calls == 4
+
+
+def test_v1_legacy_control_mounted_later_is_clicked():
+    page = _FakePage(
+        [
+            _state(present=False),
+            _state(present=False),
+            _state(legacy=True),
+            _state(legacy=True, verified=True),
+        ]
+    )
+    assert run(solve_friendly(page, Budget(500), poll_ms=1)) == "ok"
+    assert [click.selector for click in page.clicks] == [".frc-captcha .frc-button"]
+    assert page.probe_calls == 4
+
+
+def test_widget_that_never_mounts_is_captcha_required_fast():
     page = _FakePage(_state(present=False))
     budget = Budget(5000)
+    started = time.monotonic()
+
     assert run(solve_friendly(page, budget, poll_ms=1)) == "captcha-required"
-    assert page.probe_calls == 1
+
+    assert page.probe_calls > 1  # 确实等了一整个窗口，而不是单次探针
     assert page.start_calls == 0
+    assert page.clicks == []
+    assert time.monotonic() - started < 0.5
     assert budget.remaining() > 4000
+
+
+def test_present_widget_without_any_entry_is_captcha_required():
+    """窗口到期仍既无 ``start()`` 也无 legacy 控件：交回人工，不空转到 timeout。"""
+    page = _FakePage(_state())
+    budget = Budget(5000)
+    started = time.monotonic()
+
+    assert run(solve_friendly(page, budget, poll_ms=1)) == "captcha-required"
+
+    assert page.probe_calls > 1
+    assert page.start_calls == 0
+    assert page.clicks == []
+    assert time.monotonic() - started < 0.5
+    assert budget.remaining() > 4000
+
+
+def test_discovery_is_capped_by_a_smaller_budget(monkeypatch: pytest.MonkeyPatch):
+    """预算小于源的 3s 窗口时，等待被预算截断，绝不超预算。"""
+    monkeypatch.setattr(friendly_solver, "_DISCOVERY_MS", 3000)
+    page = _FakePage(_state(present=False))
+    budget = Budget(60)
+    started = time.monotonic()
+
+    assert run(solve_friendly(page, budget, poll_ms=5)) == "timeout"
+
+    elapsed = time.monotonic() - started
+    assert elapsed < 0.5
+    assert budget.remaining() == 0
+    assert page.start_calls == 0
 
 
 # ---------------------------------------------------------------- v1：本地 PoW 降级
@@ -190,7 +274,7 @@ def test_absent_widget_is_captcha_required_without_burning_the_budget():
 def test_v1_without_the_native_library_is_captcha_required(monkeypatch):
     local = _LocalSolve(None)
     monkeypatch.setattr(friendly_solver, "solve_friendly_v1", local)
-    page = _FakePage(_state(puzzle=PUZZLE_ATTR))
+    page = _FakePage(_state(legacy=True, puzzle=PUZZLE_ATTR))
     budget = Budget(5000)
 
     assert run(solve_friendly(page, budget, poll_ms=1)) == "captcha-required"
@@ -204,9 +288,9 @@ def test_v1_without_the_native_library_is_captcha_required(monkeypatch):
 def test_v1_local_solve_runs_off_the_event_loop(monkeypatch):
     local = _LocalSolve(bytes(16))
     monkeypatch.setattr(friendly_solver, "solve_friendly_v1", local)
-    page = _FakePage(_state(puzzle=PUZZLE_ATTR))
+    page = _FakePage(_state(legacy=True, puzzle=PUZZLE_ATTR))
 
-    assert run(solve_friendly(page, Budget(500), poll_ms=1)) == "timeout"
+    assert run(solve_friendly(page, Budget(120), poll_ms=1)) == "timeout"
     assert local.calls == 1
     assert local.threads[0] is not threading.main_thread()
 
@@ -215,7 +299,12 @@ def test_v1_local_solution_still_only_triggers_the_widget(monkeypatch):
     """有解也不写 DOM：源在 v1 只点 ``.frc-captcha .frc-button``（:100-110）。"""
     local = _LocalSolve(bytes(16))
     monkeypatch.setattr(friendly_solver, "solve_friendly_v1", local)
-    page = _FakePage([_state(puzzle=PUZZLE_ATTR), _state(puzzle=PUZZLE_ATTR, verified=True)])
+    page = _FakePage(
+        [
+            _state(legacy=True, puzzle=PUZZLE_ATTR),
+            _state(legacy=True, puzzle=PUZZLE_ATTR, verified=True),
+        ]
+    )
 
     assert run(solve_friendly(page, Budget(500), poll_ms=1)) == "ok"
     assert local.calls == 1
@@ -226,7 +315,12 @@ def test_v1_local_solution_still_only_triggers_the_widget(monkeypatch):
 def test_v1_malformed_puzzle_falls_back_to_the_legacy_control(monkeypatch):
     local = _LocalSolve(bytes(16))
     monkeypatch.setattr(friendly_solver, "solve_friendly_v1", local)
-    page = _FakePage([_state(puzzle="not-a-puzzle"), _state(puzzle="not-a-puzzle", verified=True)])
+    page = _FakePage(
+        [
+            _state(legacy=True, puzzle="not-a-puzzle"),
+            _state(legacy=True, puzzle="not-a-puzzle", verified=True),
+        ]
+    )
 
     assert run(solve_friendly(page, Budget(500), poll_ms=1)) == "ok"
     assert local.calls == 0
@@ -234,14 +328,14 @@ def test_v1_malformed_puzzle_falls_back_to_the_legacy_control(monkeypatch):
 
 
 def test_legacy_widget_without_a_puzzle_is_clicked_and_polled():
-    page = _FakePage([_state(), _state(verified=True)])
+    page = _FakePage([_state(legacy=True), _state(legacy=True, verified=True)])
     assert run(solve_friendly(page, Budget(500), poll_ms=1)) == "ok"
     assert page.start_calls == 0
     assert [click.selector for click in page.clicks] == [".frc-captcha .frc-button"]
 
 
 def test_legacy_click_failure_is_quietly_ignored():
-    page = _FakePage(_state(), click_error=RuntimeError("element is not attached"))
+    page = _FakePage(_state(legacy=True), click_error=RuntimeError("element is not attached"))
     assert run(solve_friendly(page, Budget(30), poll_ms=1)) == "timeout"
     assert len(page.clicks) == 1
 
@@ -255,6 +349,7 @@ def test_probe_uses_the_source_selectors():
     script = page.scripts[0]
     assert 'input[name="frc-captcha-solution"], input[name="frc-captcha-response"]' in script
     assert '".frc-captcha"' in script
+    assert '".frc-button"' in script
     assert '"completed"' in script
     assert "length > 20" in script
     assert 'startsWith(".")' in script
@@ -272,7 +367,7 @@ def test_probe_failure_is_treated_as_no_widget():
 def test_expired_budget_is_timeout_without_touching_the_page(monkeypatch):
     local = _LocalSolve(bytes(16))
     monkeypatch.setattr(friendly_solver, "solve_friendly_v1", local)
-    page = _FakePage(_state(puzzle=PUZZLE_ATTR))
+    page = _FakePage(_state(legacy=True, puzzle=PUZZLE_ATTR))
 
     assert run(solve_friendly(page, Budget(0), poll_ms=1)) == "timeout"
     assert page.probe_calls == 0

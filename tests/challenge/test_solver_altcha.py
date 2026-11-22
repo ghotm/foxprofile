@@ -1,4 +1,4 @@
-"""ALTCHA widget 求解器的离线测试（TDD 红阶段）。
+"""ALTCHA widget 求解器的离线测试。
 
 fake page 只实现 ``evaluate``；未知属性访问直接抛 ``AssertionError``，因此实现若
 偷偷用 ``content``/``locator``/``frames``（即偏离"只调 verify()"的契约）会立刻失败。
@@ -7,16 +7,20 @@ fake page 只实现 ``evaluate``；未知属性访问直接抛 ``AssertionError`
 金标来源：``trawl/packages/tiers/src/solvers/altcha.ts``
 
 * ``:6-17`` 成功判据（隐藏 input 长度 > 20，或 widget state 为 ``verified``）；
-* ``:47-58`` 只调一次 ``verify()``，不点表单控件；
-* ``:44`` 没有 widget 时立刻返回（不耗预算）。
+* ``:19-34``、``:44`` 有界等待 widget 挂载（最多 5s、250ms 一次）；
+* ``:47-58`` 只调一次 ``verify()``，不点表单控件。
 """
 
 from __future__ import annotations
 
 import asyncio
+import time
 from typing import Any
 
+import pytest
+
 from src.services.challenge.budget import Budget
+from src.services.challenge.solvers import altcha as altcha_solver
 from src.services.challenge.solvers import solve_altcha
 
 
@@ -32,9 +36,18 @@ def _state(
     *,
     present: bool = True,
     verified: bool = False,
-    can_verify: bool = True,
+    can_verify: bool | None = None,
 ) -> dict[str, object]:
+    # 没有元素就没有方法：present=False 时 canVerify 必为 False（与真实探针一致）。
+    if can_verify is None:
+        can_verify = present
     return {"present": present, "verified": verified, "canVerify": can_verify}
+
+
+@pytest.fixture(autouse=True)
+def _short_discovery(monkeypatch: pytest.MonkeyPatch) -> None:
+    """把"等 widget 挂载"的窗口压到 30ms（真实值是源里的 5s，测试里不值得真等）。"""
+    monkeypatch.setattr(altcha_solver, "_DISCOVERY_MS", 30)
 
 
 class _FakePage:
@@ -101,8 +114,54 @@ def test_verify_is_invoked_exactly_once_and_polling_reaches_ok():
     page = _FakePage([_state(), _state(), _state(verified=True)])
     assert run(solve_altcha(page, Budget(500), poll_ms=1)) == "ok"
     assert page.verify_calls == 1
-    # 触发前探针一次，之后每轮一次，直到 verified。
+    # 发现阶段一次（verify 已就绪），触发后每轮一次，直到 verified。
     assert page.probe_calls == 3
+
+
+# ---------------------------------------------------------------- 发现窗口
+
+
+def test_widget_mounted_later_is_still_driven():
+    """``altcha.ts:44``：widget 异步挂上时，先等它，再调 verify()。"""
+    page = _FakePage(
+        [
+            _state(present=False),
+            _state(present=False),
+            _state(),
+            _state(verified=True),
+        ]
+    )
+    assert run(solve_altcha(page, Budget(500), poll_ms=1)) == "ok"
+    assert page.verify_calls == 1
+    assert page.probe_calls == 4
+
+
+def test_widget_that_never_mounts_is_captcha_required_fast():
+    page = _FakePage(_state(present=False))
+    budget = Budget(5000)
+    started = time.monotonic()
+
+    assert run(solve_altcha(page, budget, poll_ms=1)) == "captcha-required"
+
+    assert page.probe_calls > 1  # 确实等了一整个窗口，而不是单次探针
+    assert page.verify_calls == 0
+    assert time.monotonic() - started < 0.5
+    assert budget.remaining() > 4000
+
+
+def test_discovery_is_capped_by_a_smaller_budget(monkeypatch: pytest.MonkeyPatch):
+    """预算小于源的 5s 窗口时，等待被预算截断，绝不超预算。"""
+    monkeypatch.setattr(altcha_solver, "_DISCOVERY_MS", 5000)
+    page = _FakePage(_state(present=False))
+    budget = Budget(60)
+    started = time.monotonic()
+
+    assert run(solve_altcha(page, budget, poll_ms=5)) == "timeout"
+
+    elapsed = time.monotonic() - started
+    assert elapsed < 0.5
+    assert budget.remaining() == 0
+    assert page.verify_calls == 0
 
 
 # ---------------------------------------------------------------- 降级路径
@@ -112,7 +171,7 @@ def test_absent_widget_is_captcha_required_without_burning_the_budget():
     page = _FakePage(_state(present=False))
     budget = Budget(5000)
     assert run(solve_altcha(page, budget, poll_ms=1)) == "captcha-required"
-    assert page.probe_calls == 1
+    assert page.probe_calls > 1
     assert page.verify_calls == 0
     assert budget.remaining() > 4000
 

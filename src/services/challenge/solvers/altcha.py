@@ -17,9 +17,14 @@ widget 的 ``verify()``（``:47-58``），挑战的获取、求解与 payload �
 以下是从源里**有意省略**的部分：
 
 - 没有 ``verify()`` 时源会去点 legacy checkbox（``:62-84``）。本模块按任务契约只走
-  ``verify()``：没有可调用入口立刻 ``captcha-required``，不烧预算、不点表单控件。
+  ``verify()``：有界等待窗口内没有可调用入口就 ``captcha-required``，不点表单控件。
 - 验证通过后源还会等一次 settle（``:88-102``），避免在跳转途中返回。是否已经
   通过由调用方在后续轮询里用页面终态判断，本求解器不做。
+
+**发现窗口**对源做了等价移植：``altcha.ts:44`` 在调 ``verify()`` 之前最多等
+``min(5000ms, 剩余预算)``，间隔 250ms（``:4``）。差别只在判据——源把"元素存在"
+当作发现成功，本模块要求 ``verify()`` 真的可用（custom element 升级前
+``typeof widget.verify !== "function"``，源会白调一次并降级去点 checkbox）。
 """
 
 from __future__ import annotations
@@ -30,12 +35,16 @@ from typing import Any
 from src.core.logging import get_logger
 from src.services.challenge.budget import Budget
 from src.services.challenge.types import Resolution
-from src.services.challenge.waiters.base import WaitPage, quietly
+from src.services.challenge.waiters.base import WaitPage, elapsed_ms, quietly
 
 logger = get_logger("challenge.solver.altcha")
 
 # ``altcha.ts:4``：源实现的轮询间隔。
 POLL_INTERVAL_MS = 250
+
+# ``altcha.ts:44``：调 ``verify()`` 之前最多等这么久让 widget 挂上
+# （源写的是 ``min(5000, timeoutMs)``；预算更小时以预算为准）。
+_DISCOVERY_MS = 5_000
 
 # ``altcha.ts:6-17`` 的判据，一次 evaluate 同时读 input 与 widget state。
 _STATE_JS = """
@@ -104,34 +113,65 @@ def _is_verified(state: Mapping[str, Any]) -> bool:
     return bool(state.get("verified"))
 
 
+def _is_usable(state: Mapping[str, Any]) -> bool:
+    """widget 已经能往下走：已验证，或 ``verify()`` 入口已经就绪。
+
+    只"存在元素"不算——custom element 升级之前 ``verify`` 还没有定义
+    （``altcha.ts:49-58`` 会因此直接放弃），所以发现循环要等到方法真的可用。
+    """
+    return _is_verified(state) or bool(state.get("canVerify"))
+
+
+async def _discover(page: WaitPage, budget: Budget, interval: int) -> Mapping[str, Any] | None:
+    """有界等待 widget 挂载（源 ``altcha.ts:19-34,44``：最多 5s、250ms 一次）。
+
+    上限取 ``min(_DISCOVERY_MS, budget.remaining())``，间隔沿用 ``poll_ms``；一旦
+    发现可用入口立即返回，不等满。窗口用 ``budget`` 自己的时钟计量（跟着 ``sleep``
+    与探针的真实耗时走），预算耗尽也立即返回 ``None``，调用方据此区分"等满窗口仍
+    没有 widget"与"没等到（预算先没了）"。
+    """
+    limit_ms = min(_DISCOVERY_MS, budget.remaining())
+    started_ms = elapsed_ms(budget)
+    while True:
+        state = await _probe(page)
+        if state is not None and _is_usable(state):
+            return state
+        if budget.expired():
+            return None
+        spent_ms = elapsed_ms(budget) - started_ms
+        if spent_ms >= limit_ms:
+            return None
+        await budget.sleep(min(interval, limit_ms - spent_ms))
+
+
 async def solve_altcha(page: WaitPage, budget: Budget, *, poll_ms: int = 250) -> Resolution:
     """驱动页面里的 ``altcha-widget``，返回 ``ok`` / ``captcha-required`` / ``timeout``。
 
     - ``ok``：widget state 为 ``verified``，或隐藏 input 的值长度 > 20；
-    - ``captcha-required``：页面没有 widget（或只有 input 没有可调用入口），以及
-      ``verify()`` 入口存在但调用失败。这些都是"人工来更快"的情况，立即返回，
-      不消耗剩余预算；
-    - ``timeout``：``verify()`` 已触发但预算耗尽仍没通过（预算一开始就为空时也
-      直接返回它，不碰页面）。
+    - ``captcha-required``：有界等待窗口（``min(5s, 预算)``）内既没看到已验证状态
+      也没等到可调用的 ``verify()``，或 ``verify()`` 调用失败。这些是"人工来更快"
+      的情况，窗口一到就返回，不把剩余预算空转到 ``timeout``；
+    - ``timeout``：``verify()`` 已触发但预算耗尽仍没通过；发现过程中预算就先耗尽
+      也同样报它（"没等到"不等于"页面没有 widget"）。预算一开始就为空时直接返回
+      它，不碰页面。
     """
     if budget.expired():
         return "timeout"
 
-    state = await _probe(page)
-    if state is None or not state.get("present"):
-        logger.debug("没有 ALTCHA widget，交回人工")
+    interval = max(1, int(poll_ms))
+    state = await _discover(page, budget, interval)
+    if state is None:
+        if budget.expired():
+            return "timeout"
+        logger.debug("有界等待结束仍没有可用的 ALTCHA widget，交回人工")
         return "captcha-required"
     if _is_verified(state):
         return "ok"
-    if not state.get("canVerify"):
-        logger.debug("ALTCHA widget 没有可调用的 verify()，交回人工")
-        return "captcha-required"
     if not await _invoke_verify(page):
         # verify() 同步抛错，或入口在调用瞬间消失：不重试，免得烧光预算。
         logger.debug("ALTCHA verify() 调用失败，交回人工")
         return "captcha-required"
 
-    interval = max(1, int(poll_ms))
     while not budget.expired():
         state = await _probe(page)
         if state is not None and _is_verified(state):

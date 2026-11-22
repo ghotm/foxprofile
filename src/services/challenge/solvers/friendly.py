@@ -21,6 +21,12 @@ v1 的本地求解走任务 2 的 :func:`src.services.challenge.pow.friendly.sol
 它内部的 ``run_pow`` 是同步阻塞调用（最坏约 3 秒），所以本模块用
 ``loop.run_in_executor`` 卸载，绝不在事件循环里直接跑。缺原生库时返回 ``None``，
 此时直接 ``captcha-required``：本环境无法证明 v1 可解，交回人工。
+
+**发现窗口**对源做了等价移植：``friendlyCaptcha.ts:62`` 在调 ``start()`` 之前最多等
+``min(3000ms, 剩余预算)``，间隔 250ms（``:4``）。判据比源更实用：源把"挂载节点
+或解字段存在"当作发现成功，本模块要求真的可驱动（``start()`` 就绪、legacy
+``.frc-button`` 在，或已经拿到 token）——既没有入口又没有 token 的窗口只会空转到
+``timeout``，不如把预算还回去。
 """
 
 from __future__ import annotations
@@ -38,12 +44,16 @@ from src.core.logging import get_logger
 from src.services.challenge.budget import Budget
 from src.services.challenge.pow.friendly import solve_friendly_v1
 from src.services.challenge.types import Resolution
-from src.services.challenge.waiters.base import WaitPage, quietly
+from src.services.challenge.waiters.base import WaitPage, elapsed_ms, quietly
 
 logger = get_logger("challenge.solver.friendly")
 
 # ``friendlyCaptcha.ts:4``：源实现的轮询间隔。
 POLL_INTERVAL_MS = 250
+
+# ``friendlyCaptcha.ts:62``：调 ``start()`` 之前最多等这么久让 widget 挂上
+# （源写的是 ``min(3000, timeoutMs)``；预算更小时以预算为准）。
+_DISCOVERY_MS = 3_000
 
 # ``friendlyCaptcha.ts:5-6``：挂载节点与两个可能的解字段。
 _WIDGET_SELECTOR = ".frc-captcha"
@@ -94,6 +104,7 @@ _STATE_JS = """
     present: Boolean(mount || input),
     verified: usable(value) || (state === "completed" && usable(response)),
     canStart: Boolean(widget && typeof widget.start === "function"),
+    hasLegacyControl: Boolean(mount && mount.querySelector(".frc-button")),
     puzzle: puzzle,
   };
 }
@@ -140,6 +151,37 @@ async def _invoke_start(page: WaitPage) -> bool:
 
 def _is_verified(state: Mapping[str, Any]) -> bool:
     return bool(state.get("verified"))
+
+
+def _is_drivable(state: Mapping[str, Any]) -> bool:
+    """widget 已经能往下走：已验证、v2 的 ``start()`` 就绪，或 v1 的 legacy 控件在。
+
+    只"存在 ``.frc-captcha``"不算：既没有 ``start()`` 也没有可点的 ``.frc-button``
+    时本模块没有任何可执行的入口，继续等只会把预算空转成 ``timeout``。
+    """
+    return bool(state.get("verified") or state.get("canStart") or state.get("hasLegacyControl"))
+
+
+async def _discover(page: WaitPage, budget: Budget, interval: int) -> Mapping[str, Any] | None:
+    """有界等待 widget 挂载（源 ``friendlyCaptcha.ts:31-52,62``：最多 3s、250ms 一次）。
+
+    上限取 ``min(_DISCOVERY_MS, budget.remaining())``，间隔沿用 ``poll_ms``；一旦
+    发现可执行入口立即返回，不等满。窗口用 ``budget`` 自己的时钟计量（跟着 ``sleep``
+    与探针的真实耗时走），预算耗尽也立即返回 ``None``，调用方据此区分"等满窗口仍
+    不可驱动"与"没等到（预算先没了）"。
+    """
+    limit_ms = min(_DISCOVERY_MS, budget.remaining())
+    started_ms = elapsed_ms(budget)
+    while True:
+        state = await _probe(page)
+        if state is not None and _is_drivable(state):
+            return state
+        if budget.expired():
+            return None
+        spent_ms = elapsed_ms(budget) - started_ms
+        if spent_ms >= limit_ms:
+            return None
+        await budget.sleep(min(interval, limit_ms - spent_ms))
 
 
 def _decode_puzzle(puzzle: str) -> tuple[str, bytes] | None:
@@ -259,15 +301,20 @@ async def solve_friendly(page: WaitPage, budget: Budget, *, poll_ms: int = 250) 
     - v2（有 ``frcWidget.start``）：调一次 ``start()`` 后轮询到 ``ok`` 或 ``timeout``；
     - v1（没有 ``start``）：有 puzzle 时先本地求解（缺库→``captcha-required``），
       然后点 legacy 控件并轮询；
-    - 页面根本没有 widget：立即 ``captcha-required``，不消耗剩余预算；
+    - 有界等待窗口（``min(3s, 预算)``）内一直既没有 ``start()`` 也没有 legacy 控件：
+      立即 ``captcha-required``，不空转到 ``timeout``；
+    - 预算在发现过程中先耗尽：``timeout``（"没等到"不等于"页面没有 widget"）；
     - 预算一开始就为空：``timeout``，且不碰页面。
     """
     if budget.expired():
         return "timeout"
 
-    state = await _probe(page)
-    if state is None or not state.get("present"):
-        logger.debug("没有 Friendly Captcha widget，交回人工")
+    interval = max(1, int(poll_ms))
+    state = await _discover(page, budget, interval)
+    if state is None:
+        if budget.expired():
+            return "timeout"
+        logger.debug("有界等待结束仍没有可驱动的 Friendly Captcha widget，交回人工")
         return "captcha-required"
     if _is_verified(state):
         return "ok"
@@ -280,7 +327,6 @@ async def solve_friendly(page: WaitPage, budget: Budget, *, poll_ms: int = 250) 
         if degraded is not None:
             return degraded
 
-    interval = max(1, int(poll_ms))
     while not budget.expired():
         state = await _probe(page)
         if state is not None and _is_verified(state):
