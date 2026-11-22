@@ -5,6 +5,9 @@
 
 本包在 M4 里只服务 ALTCHA/Friendly 的本地求解，接线（REST/MCP）在后续批次，
 因此暂不改动上层 ``challenge`` 包的导出。
+
+**接线约束：** :func:`run_pow` 是同步阻塞调用（最坏约 3 秒），async 层必须先用
+``loop.run_in_executor`` 卸载再 ``await``；不要直接在事件循环里调用。
 """
 
 from __future__ import annotations

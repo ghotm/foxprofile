@@ -94,6 +94,14 @@ def run_pow(job: Callable[[bytes], bytes], payload: bytes, timeout_ms: int) -> b
         超时。子进程按 ``terminate()`` → ``join(1)`` → ``kill()`` 的顺序清理。
     :class:`PowError`
         参数非法，或 ``job`` 在子进程内抛出任何异常。
+
+    注意
+    ----
+    这是**同步阻塞**调用：预算最多 1 秒，清理阶段最多再加 2 秒（两次 ``join(1)``），
+    最坏会占用调用线程约 3 秒。因此 async 层（REST/MCP 动作）必须先用
+    ``loop.run_in_executor`` 卸载再 ``await``，绝不能直接在事件循环里调用。
+    禁用 ``asyncio.to_thread`` 去**实现**本函数（线程不可 kill），但不禁止用
+    executor **调用**本函数。
     """
     if not callable(job):
         raise PowError(f"job 必须可调用，实际是 {type(job).__name__}")
@@ -102,7 +110,10 @@ def run_pow(job: Callable[[bytes], bytes], payload: bytes, timeout_ms: int) -> b
         raise PowTooLarge(f"pow 请求 {len(data)} 字节，超过上限 {MAX_PAYLOAD_BYTES} 字节")
     _ensure_spawnable(job)
 
-    limit_ms = min(max(int(timeout_ms), 0), MAX_TIMEOUT_MS)
+    try:
+        limit_ms = min(max(int(timeout_ms), 0), MAX_TIMEOUT_MS)
+    except (TypeError, ValueError) as exc:
+        raise PowError(f"timeout_ms 必须是整数毫秒：{exc}") from None
     if limit_ms <= 0:
         raise PowTimeout("pow 超时预算为 0")
 
@@ -112,13 +123,17 @@ def run_pow(job: Callable[[bytes], bytes], payload: bytes, timeout_ms: int) -> b
 
 def _run_in_child(job: Callable[[bytes], bytes], payload: bytes, limit_ms: int) -> bytes:
     """已经持有全局单槽时，真正启动并等待子进程。"""
-    context = multiprocessing.get_context(_START_METHOD)
-    channel: Any = context.Queue(maxsize=1)
-    process = context.Process(
-        target=_child_main,
-        args=(job, payload, channel),
-        daemon=True,
-    )
+    try:
+        context = multiprocessing.get_context(_START_METHOD)
+        channel: Any = context.Queue(maxsize=1)
+        process = context.Process(
+            target=_child_main,
+            args=(job, payload, channel),
+            daemon=True,
+        )
+    except Exception as exc:  # noqa: BLE001 - 上下文/队列创建失败也要翻成统一错误
+        raise PowError(f"pow 子进程环境创建失败：{exc}") from None
+
     started = time.monotonic()
     try:
         try:
