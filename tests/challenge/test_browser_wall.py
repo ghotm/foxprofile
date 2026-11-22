@@ -21,6 +21,7 @@ from src.services.challenge.browser_wall import (
     is_challenge_wall,
     persistent_browser_wall,
 )
+from src.services.challenge.detect import detect_challenge_type
 from tests.challenge.fixtures.akamai import AKAMAI_INTERSTITIAL, AKAMAI_PASSIVE_PAGE
 from tests.challenge.fixtures.anubis import ANUBIS_CHALLENGE, ANUBIS_DOCS_PAGE
 from tests.challenge.fixtures.cloudflare import (
@@ -112,6 +113,17 @@ def test_datadome_client_tag_is_not_a_wall():
     assert persistent_browser_wall(DATADOME_TAGGED_PAGE, URL, {}, 200, "none") is None
 
 
+def test_stale_datadome_response_header_does_not_keep_a_solved_page_blocked():
+    # x-dd-b 属于首次响应；求解之后页面已干净，终态复核只看页面现状（与
+    # browserWall.ts:34 的 hasDataDomeChallenge(html) 一致，不喂过期响应头）。
+    assert persistent_browser_wall(NORMAL_PAGE, URL, {"x-dd-b": "1"}, 200, "datadome") is None
+
+
+def test_datadome_header_still_classifies_a_fresh_response():
+    # 对照：分类阶段（而非终态复核）仍要认这个头。
+    assert detect_challenge_type(NORMAL_PAGE, {"x-dd-b": "1"}, 200) == "datadome"
+
+
 def test_anubis_challenge_page_is_a_wall():
     assert persistent_browser_wall(ANUBIS_CHALLENGE, URL, {}, 200, "anubis") == Wall("anubis-wall")
 
@@ -132,6 +144,11 @@ def test_anubis_original_challenge_without_destination_content_is_a_wall():
 
 def test_anubis_destination_content_passes():
     assert persistent_browser_wall(NORMAL_PAGE, URL, {}, 200, "anubis") is None
+
+
+def test_anubis_with_missing_status_is_conservatively_a_wall():
+    # 偏差：status 缺失时按失败处理（源实现直接比较 status >= 400，None 会抛）。
+    assert persistent_browser_wall(NORMAL_PAGE, URL, {}, None, "anubis") == Wall("anubis-wall")
 
 
 def test_anubis_docs_page_is_not_a_wall():

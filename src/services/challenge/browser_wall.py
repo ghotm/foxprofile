@@ -78,7 +78,11 @@ class Wall:
 
 
 def is_anubis_verification_url(url: str | None) -> bool:
-    """URL 是否指向 Anubis 的验证接口（提交 challenge 的那一步）。"""
+    """URL 是否指向 Anubis 的验证接口（提交 challenge 的那一步）。
+
+    ``urlsplit`` 对绝大多数畸形串是宽松的（返回空 path）；只有非法 IPv6
+    权限段（如 ``http://[::1``）才抛 ValueError，这里兜住它。
+    """
     if not url:
         return False
     try:
@@ -204,7 +208,10 @@ def persistent_browser_wall(
     if has_ddos_guard_challenge(html):
         return Wall("ddos-guard-wall")
 
-    datadome = get_datadome_action(html, headers, status)
+    # 终态复核只信页面现状：源实现这里是 ``hasDataDomeChallenge(html)``，
+    # 内部用空 headers。原始响应头在求解之后已经过期（``x-dd-b`` 仍留在
+    # 首次响应上），拿它参与判定会把已通过的页面误判成墙。
+    datadome = get_datadome_action(html)
     if datadome == "blocked":
         # t=bv 是硬拦截：没有任何 widget 能清掉它。
         return Wall("ip-blocked", challenge="datadome")
