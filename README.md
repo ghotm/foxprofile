@@ -65,7 +65,7 @@ FoxProfile is free and open source, built in my spare time, and will stay that w
 - **A profile table built for scanning**: every row shows the engine, the emulated device, the proxy (credentials hidden), timezone/locale and the state. States differ in shape as well as colour: a violet double-ruled stamp with the launch time means running, a grey rule means starting, a struck red stamp means the launch failed.
 - **Filters and search**: filter by running, with/without proxy and Chrome engine (with counts); search by name or proxy.
 - **Bulk actions**: launch, stop or delete many profiles at once.
-- **Idle release**: a running profile with no WebSocket client and no noVNC viewer attached is stopped after 60 minutes by default (graceful stop, cookies written to disk). Change the timeout in the panel, through `PATCH /api/v1/settings`, or with the `get_settings`/`update_settings` MCP tools; `0` disables it.
+- **Idle release**: a running profile with no WebSocket client and no noVNC viewer attached is stopped after 60 minutes by default (graceful stop, cookies written to disk). Change the timeout in the panel or through `PATCH /api/v1/settings`; `0` disables it. Deliberately **not** exposed as an MCP tool: it is an operator setting, not something an agent should change.
 - **MCP server** so AI agents (Claude, Cursor...) can launch profiles, browse, click, type and take screenshots.
 - **Server mode + web panel** for VPS deployments: manage profiles and view their screens remotely, protected by a token.
 - **Docker in one container.** `docker compose up -d --build` gives you the API, web panel, Firefox, Xvfb and the noVNC helpers, with profiles, cookies and logs persisted in `./data`.
@@ -198,8 +198,6 @@ Then just ask, e.g. *"Open profile tiktok-us-02, go to tiktok.com and send me a 
 | Page | `browser_navigate`, `browser_back`, `browser_snapshot`, `browser_get_text`, `browser_click`, `browser_click_at`, `browser_type`, `browser_press`, `browser_wait_for`, `browser_screenshot`, `browser_evaluate` |
 | Tabs | `browser_tabs`, `browser_tab_new`, `browser_tab_select`, `browser_tab_close` |
 | Shared session & CAPTCHA | `browser_get_ws`, `browser_ws_lock`, `browser_ws_unlock`, `browser_export_ws_state`, `browser_detect_captcha`, `browser_solve_captcha` |
-| Settings | `get_settings`, `update_settings` |
-
 `delete_profile` refuses a running profile, then removes its data directory and fingerprint with it — there is no undo. It is the only tool that destroys a whole account's data, so an agent has to name that profile explicitly. Only `http`, `https` and `about:blank` can be opened; `file://` and `about:config` are blocked.
 
 ## Chrome engine

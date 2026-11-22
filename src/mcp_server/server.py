@@ -476,29 +476,5 @@ async def browser_tab_close(profile: str, index: int) -> dict:
     return await _arequest("DELETE", _page(profile, f"tabs/{index}"))
 
 
-# --- Server settings --------------------------------------------------------
-
-
-@mcp.tool(annotations=_READ)
-async def get_settings() -> dict:
-    """Read the server-wide settings: {"idle_release_minutes"}. A running profile with no
-    attached client is stopped after that many minutes; 0 turns idle release off."""
-    return await _arequest("GET", "/settings")
-
-
-@mcp.tool()
-async def update_settings(idle_release_minutes: int) -> dict:
-    """Set the server-wide idle-release timeout in minutes (0 turns it off, maximum 1440).
-    Out-of-range values are refused with the API's own message. The idle reaper picks the
-    value up on its next sweep, within about 30 seconds."""
-    # 0 is a meaningful value ("off"), so send it unconditionally: a truthiness
-    # check would drop it and leave the current timeout in place.
-    return await _arequest(
-        "PATCH",
-        "/settings",
-        {"idle_release_minutes": idle_release_minutes},
-    )
-
-
 def main() -> None:
     mcp.run(transport="stdio")

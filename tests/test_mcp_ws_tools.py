@@ -23,9 +23,12 @@ def test_ws_tools_are_registered():
     assert {"browser_export_ws_state", "browser_detect_captcha", "browser_solve_captcha"} <= names
 
 
-def test_profile_delete_and_settings_tools_are_registered():
+def test_profile_delete_tool_is_registered():
     names = _tool_names()
-    assert {"delete_profile", "get_settings", "update_settings"} <= names
+    assert "delete_profile" in names
+    # 空闲释放是运维设置，只从面板或 REST 改，不交给模型调用。
+    assert "get_settings" not in names
+    assert "update_settings" not in names
 
 
 def test_create_profile_sends_flags(monkeypatch):
@@ -188,52 +191,3 @@ def test_delete_profile_turns_404_into_foxprofile_error(monkeypatch):
     # Same shape as every other tool: status code plus the API's own detail.
     assert "404" in str(excinfo.value)
     assert "Profile not found" in str(excinfo.value)
-
-
-def test_get_settings_uses_get_endpoint(monkeypatch):
-    calls = []
-    response = {"idle_release_minutes": 30}
-    monkeypatch.setattr(server, "_request", lambda *a, **k: calls.append((a, k)) or response)
-    assert run(server.get_settings()) == response
-    method, path = calls[0][0][:2]
-    assert (method, path) == ("GET", "/settings")
-    assert len(calls[0][0]) == 2 and not calls[0][1]  # no body sent
-
-
-def test_update_settings_sends_zero_in_body(monkeypatch):
-    # 0 means "off"; a truthiness filter would drop it and leave the old value.
-    calls = []
-    monkeypatch.setattr(server, "_request", lambda *a, **k: calls.append((a, k)) or {})
-    run(server.update_settings(0))
-    method, path = calls[0][0][:2]
-    assert (method, path) == ("PATCH", "/settings")
-    assert calls[0][0][2] == {"idle_release_minutes": 0}
-
-
-def test_update_settings_passes_value_and_response_through(monkeypatch):
-    calls = []
-    response = {"idle_release_minutes": 15}
-    monkeypatch.setattr(server, "_request", lambda *a, **k: calls.append((a, k)) or response)
-    assert run(server.update_settings(15)) == response
-    assert calls[0][0][:2] == ("PATCH", "/settings")
-    assert calls[0][0][2] == {"idle_release_minutes": 15}
-
-
-def test_update_settings_turns_422_into_foxprofile_error(monkeypatch):
-    def raise_422(*args, **kwargs):
-        raise urllib.error.HTTPError(
-            "http://127.0.0.1:8000/api/v1/settings",
-            422,
-            "Unprocessable Entity",
-            None,
-            io.BytesIO(
-                b'{"detail": [{"loc": ["body", "idle_release_minutes"], '
-                b'"msg": "Input should be less than or equal to 1440"}]}'
-            ),
-        )
-
-    monkeypatch.setattr(server.urllib.request, "urlopen", raise_422)
-    with pytest.raises(server.FoxProfileError) as excinfo:
-        run(server.update_settings(5000))
-    assert "422" in str(excinfo.value)
-    assert "less than or equal to 1440" in str(excinfo.value)
