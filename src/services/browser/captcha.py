@@ -11,6 +11,10 @@ from __future__ import annotations
 import os
 from typing import Any
 
+from ...core.logging import get_logger
+
+logger = get_logger("browser.captcha")
+
 # The package that ships the addon directory; the launch needs the directory.
 CAPTCHA_ADDON = "playwright_captcha"
 
@@ -41,6 +45,15 @@ _TURNSTILE_MARKERS = (
     ".cf-turnstile",
     "#cf-turnstile",
 )
+
+# 库全都没认出来时，用本项目检测层（challenge.detect）的判定结果兜底。
+# 只映射点击可解、无需 API key 的两种 Cloudflare 挑战：reCAPTCHA 分不清
+# v2/v3，映射过去会让 solve 选错 solver；其余类型（hCaptcha、Imperva 等）
+# 也没有对应的点击 solver，一律返回 None。
+_FALLBACK_KINDS = {
+    "cloudflare-turnstile": "turnstile",
+    "cloudflare-interstitial": "interstitial",
+}
 
 
 class UnsupportedCaptcha(RuntimeError):
@@ -123,6 +136,23 @@ async def _has_cloudflare_markers(page: Any) -> bool:
     return False
 
 
+async def _fallback_kind(page: Any) -> str | None:
+    """库一个都没认出来时，用本项目自己的检测层再判一次。
+
+    只在“库全都没认出来”之后调用，正常路径不产生额外开销。检测层按
+    HTML 判定，比库的 DOM 选择器更耐多元素页面；但它也无法区分 reCAPTCHA
+    v2/v3，所以只保守映射 ``_FALLBACK_KINDS`` 里的两类点击挑战。
+    """
+    try:
+        html = await page.content()
+    except Exception as e:  # noqa: BLE001 - 读不到页面时降级为“认不出”
+        logger.debug("captcha fallback could not read page content: %r", e)
+        return None
+    from ..challenge.detect import detect_challenge_type
+
+    return _FALLBACK_KINDS.get(detect_challenge_type(html))
+
+
 async def detect(page: Any) -> str | None:
     """Which supported captcha `page` currently shows, or None.
 
@@ -132,6 +162,9 @@ async def detect(page: Any) -> str | None:
     `[data-sitekey]` widget. A page it cannot classify yields None, so callers
     may still need to pick the kind by hand. The click solver detects every
     type, so probing needs no API key.
+
+    库一个都没认出来时，再用本项目 ``challenge.detect`` 的 HTML 判定兜底一次，
+    只映射点击可解、无需 API key 的 turnstile / interstitial。
     """
     from playwright_captcha.utils.exceptions import CaptchaDataDetectionError
 
@@ -145,6 +178,14 @@ async def detect(page: Any) -> str | None:
                 # Only the interstitial detector raises, after its timeout,
                 # when the challenge is absent: keep looking past it.
                 continue
+            except Exception as e:  # noqa: BLE001 - 单个检测器的失败不得中断探测
+                # 检测是启发式的：库内部用 locator(selector).get_attribute()
+                # 取数据，页面上有多个同选择器元素时会撞 Playwright 的
+                # strict mode，抛出的是普通 Error 而不是 CaptchaDataDetectionError。
+                # 某一类的选择器问题不该让整个探测变成 422，记一条 debug 后
+                # 继续探测下一个 kind。
+                logger.debug("captcha detector for %s failed: %r", kind, e)
+                continue
             if not data:
                 continue
             if kind == "turnstile" and not await _has_cloudflare_markers(page):
@@ -154,7 +195,8 @@ async def detect(page: Any) -> str | None:
             return kind
     finally:
         await solver.cleanup()
-    return None
+    # 库一个都没认出来：用本项目检测层兜底（只认两类点击挑战）。
+    return await _fallback_kind(page)
 
 
 async def solve(page: Any, kind: str, api_key: str = "") -> bool:

@@ -205,11 +205,24 @@ class _Locator:
 class FakeDomPage:
     """A page that only answers the Cloudflare-marker locators turnstile needs."""
 
+    html = ""
+
     def __init__(self, markers=()):
         self.markers = set(markers)
 
     def locator(self, selector):
         return _Locator(1 if selector in self.markers else 0)
+
+    async def content(self):
+        return self.html
+
+
+class FakeContentPage(FakeDomPage):
+    """A FakeDomPage whose content() returns the HTML the fallback classifier sees."""
+
+    def __init__(self, html="", markers=()):
+        super().__init__(markers)
+        self.html = html
 
 
 def test_detect_returns_none_without_a_captcha(monkeypatch):
@@ -307,6 +320,82 @@ def test_detect_accepts_each_cloudflare_marker(monkeypatch):
         _RecordingSolver.raise_on_present = True
 
         assert run(detect(FakeDomPage({marker}))) == "turnstile"
+
+
+class _StrictModeSolver(_RecordingSolver):
+    """All detectors report nothing; turnstile hits Playwright's strict mode."""
+
+    async def detect_captcha_data(self, captcha_container=None, captcha_type=None):
+        from playwright_captcha.utils.exceptions import CaptchaDataDetectionError
+
+        type(self).calls.append(("detect", captcha_type))
+        if captcha_type is None or captcha_type.name == "CLOUDFLARE_INTERSTITIAL":
+            raise CaptchaDataDetectionError("interstitial data never arrived")
+        if captcha_type.name == "CLOUDFLARE_TURNSTILE":
+            # 库内部对 [data-sitekey] 直接 get_attribute；多元素页面抛的是普通
+            # Error，不是它自己的 CaptchaDataDetectionError。
+            raise Exception(
+                'strict mode violation: locator("[data-sitekey]") resolved to 3 elements'
+            )
+        return {}
+
+
+def _patch_strict_mode_solver(monkeypatch):
+    import playwright_captcha as pw
+
+    _RecordingSolver.calls = []
+    monkeypatch.setattr(pw, "ClickSolver", _StrictModeSolver)
+    monkeypatch.setattr(pw, "TwoCaptchaSolver", _RecordingSolver)
+    return pw
+
+
+_NO_CHALLENGE_HTML = "<html><body><p>Nothing to solve here.</p></body></html>"
+
+
+def test_detect_survives_a_strict_mode_violation(monkeypatch):
+    from playwright_captcha.types import CaptchaType
+
+    _patch_strict_mode_solver(monkeypatch)
+    page = FakeContentPage(html=_NO_CHALLENGE_HTML)
+
+    assert run(detect(page)) is None
+    # 一个检测器抛普通异常后，其余 kind 仍要被探测到。
+    probed = [call[1] for call in _RecordingSolver.calls if call[0] == "detect"]
+    assert probed == [
+        CaptchaType.CUTCAPTCHA,
+        CaptchaType.CLOUDFLARE_TURNSTILE,
+        CaptchaType.RECAPTCHA_V2,
+        CaptchaType.RECAPTCHA_V3,
+        CaptchaType.CLOUDFLARE_INTERSTITIAL,
+    ]
+
+
+def test_detect_falls_back_to_the_builtin_classifier_for_turnstile(monkeypatch):
+    from tests.challenge.fixtures.cloudflare import CF_TURNSTILE_MARKUP
+
+    _patch_strict_mode_solver(monkeypatch)
+    page = FakeContentPage(html=CF_TURNSTILE_MARKUP[0])
+
+    assert run(detect(page)) == "turnstile"
+
+
+def test_detect_fallback_covers_the_interstitial(monkeypatch):
+    from tests.challenge.fixtures.cloudflare import CF_TITLE_INTERSTITIAL
+
+    _patch_strict_mode_solver(monkeypatch)
+    page = FakeContentPage(html=CF_TITLE_INTERSTITIAL)
+
+    assert run(detect(page)) == "interstitial"
+
+
+def test_detect_fallback_never_guesses_recaptcha(monkeypatch):
+    from tests.challenge.fixtures.recaptcha import RECAPTCHA_V2_SHELL
+
+    _patch_strict_mode_solver(monkeypatch)
+    page = FakeContentPage(html=RECAPTCHA_V2_SHELL)
+
+    # 检测层只能给出 "recaptcha"，分不清 v2/v3；猜错会让 solve 用错 solver。
+    assert run(detect(page)) is None
 
 
 def test_solve_click_kind_probes_without_the_key(monkeypatch):
