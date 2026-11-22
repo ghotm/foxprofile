@@ -23,7 +23,6 @@ from .anubis import (
 from .browser_wall import (
     Wall,
     has_anubis_destination_content,
-    has_challenge_wall_markers,
     is_anubis_verification_url,
     is_blocked,
     is_challenge_wall,
@@ -41,6 +40,7 @@ from .detect import (
     has_aws_waf_captcha,
     has_aws_waf_challenge,
     has_cap_challenge,
+    has_challenge_wall_markers,
     has_cloudflare_challenge_header,
     has_data_dome_captcha,
     has_data_dome_challenge,
@@ -70,9 +70,9 @@ from .waiters import (
     wait_visible,
 )
 
-# 扁平导出，按来源模块分组。同名冲突的 ``has_challenge_wall_markers`` 采用
-# ``browser_wall`` 的版本（``is_challenge_wall`` 使用的就是它）；``detect`` 里
-# 那份同名的底层实现仍可从 ``src.services.challenge.detect`` 取用。
+# 扁平导出，按来源模块分组。``has_challenge_wall_markers`` 只有一个实现
+# （``detect`` 模块，对应 ``detect.ts:462``），``browser_wall`` 与 ``pow`` 侧的
+# 调用方都从这里取，避免多份正则各自演化。
 __all__ = [
     # types
     "CHALLENGE_TYPES",

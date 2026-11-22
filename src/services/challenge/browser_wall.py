@@ -22,6 +22,9 @@ from .detect import (
     get_datadome_action,
     has_akamai_challenge,
     has_anubis_challenge,
+    # 墙标记只有一份实现（detect.ts:462 是唯一来源），这里直接复用，
+    # 避免两份正则各自演化后判定不一致。
+    has_challenge_wall_markers,
     has_ddos_guard_challenge,
     has_duckduckgo_challenge,
     has_imperva_challenge,
@@ -45,18 +48,6 @@ _INERT_BLOCK = re.compile(
 )
 _MEDIA_TAG = re.compile(r"<(?:img|svg|canvas|video|audio|iframe|embed|object)\b", re.I)
 _ANY_TAG = re.compile(r"<[^>]*>")
-
-# detect.ts:456-467：标题里出现挑战类词汇，或"启用 JS 才能完成验证"的提示语。
-_CHALLENGE_TITLE = re.compile(
-    r"<title\b[^>]*>(?:[^<]*[-|\u2013\u2014:]\s*)?"
-    r"(?:captcha|challenge|security\s*check|human\s*verification|bot\s*verification"
-    r"|just\s*a\s*moment|attention\s*required)\b",
-    re.I,
-)
-_JS_REQUIRED_HINT = re.compile(
-    r"(?:enable\s+javascript|javascript\s+is\s+required)\s+to\s+complete\s+this\s+challenge",
-    re.I,
-)
 
 # 瘦页面阈值（detect.ts:451-455）。没有条目的类型不按体积判墙，只靠 4xx/5xx。
 _LEAN_BODY_THRESHOLDS: dict[str, int] = {
@@ -105,14 +96,8 @@ def has_anubis_destination_content(html: str | None) -> bool:
     return _ANY_TAG.sub("", body).strip() != ""
 
 
-def has_challenge_wall_markers(html: str | None) -> bool:
-    """页面是否带有通用墙标记（挑战标题、JS 必需提示）。"""
-    text = _as_html(html)
-    return bool(_CHALLENGE_TITLE.search(text) or _JS_REQUIRED_HINT.search(text))
-
-
 def is_blocked(status: int | None, html: str | None) -> bool:
-    """``detect.ts:424-434`` 的 HTTP 层判定：4xx 或墙标记。
+    """``detect.ts:424-434`` 的 HTTP 层判定：403/429 或厂商墙标记。
 
     这是最后的兜底，不区分厂商；厂商优先级由 ``persistent_browser_wall`` 负责。
     """
