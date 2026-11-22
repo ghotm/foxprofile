@@ -54,7 +54,12 @@ def test_pako_library_is_not_ignored_by_git() -> None:
     import subprocess
 
     result = subprocess.run(
-        ["git", "ls-files", "--error-unmatch", "src/web/vendor/novnc/vendor/pako/lib/zlib/inflate.js"],
+        [
+            "git",
+            "ls-files",
+            "--error-unmatch",
+            "src/web/vendor/novnc/vendor/pako/lib/zlib/inflate.js",
+        ],
         cwd=NOVNC_DIR.parents[3],
         capture_output=True,
         text=True,

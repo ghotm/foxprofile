@@ -73,7 +73,5 @@ def test_the_settings_route_requires_the_token(api, monkeypatch):
 
     headers = {"Authorization": f"Bearer {TOKEN}"}
     assert client.get("/api/v1/settings", headers=headers).status_code == 200
-    response = client.patch(
-        "/api/v1/settings", json={"idle_release_minutes": 5}, headers=headers
-    )
+    response = client.patch("/api/v1/settings", json={"idle_release_minutes": 5}, headers=headers)
     assert response.status_code == 200

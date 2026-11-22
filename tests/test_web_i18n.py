@@ -10,24 +10,15 @@ a Chinese default language.
 import pathlib
 import re
 
-HTML = (pathlib.Path(__file__).resolve().parents[1] / "src" / "web" / "index.html").read_text(encoding="utf-8")
+HTML = (pathlib.Path(__file__).resolve().parents[1] / "src" / "web" / "index.html").read_text(
+    encoding="utf-8"
+)
 
 PLACEHOLDER = re.compile(r"\{(\w+)\}")
 
 # Vietnamese-specific characters: the Latin extended letters (with diacritics)
 # and dotted d used in written Vietnamese. Simplified Chinese never uses them.
-VIETNAMESE_CHARS = (
-    "ạảấầẩẫậắằẳẵặ"
-    "ẹẻẽếềểễệ"
-    "ỉịíìĩ"
-    "ọỏốồổỗộớờởỡợ"
-    "ụủứừửữựúùũ"
-    "ỳỵỷỹ"
-    "ạàáãảâă"
-    "đĐ"
-    "ơƠ"
-    "ưƯ"
-)
+VIETNAMESE_CHARS = "ạảấầẩẫậắằẳẵặẹẻẽếềểễệỉịíìĩọỏốồổỗộớờởỡợụủứừửữựúùũỳỵỷỹạàáãảâăđĐơƠưƯ"
 
 
 def _parse_i18n():
@@ -78,7 +69,9 @@ def test_placeholders_match_between_zh_and_en():
     for key, en_value in languages["en"].items():
         en_set = set(PLACEHOLDER.findall(en_value))
         zh_set = set(PLACEHOLDER.findall(languages["zh"][key]))
-        assert zh_set == en_set, f"placeholder mismatch for {key}: zh={sorted(zh_set)} en={sorted(en_set)}"
+        assert zh_set == en_set, (
+            f"placeholder mismatch for {key}: zh={sorted(zh_set)} en={sorted(en_set)}"
+        )
 
 
 def test_default_language_is_zh():
