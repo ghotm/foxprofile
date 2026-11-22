@@ -59,7 +59,11 @@ _AT = Depends(get_activity_tracker)
 
 @router.post("/navigate")
 def navigate(name: str, body: NavigateRequest, pm=_PM, bl=_BL, tracker=_AT) -> dict:
-    """Open a URL (http, https or about:) in the active tab."""
+    """Open a URL (http, https or about:) in the active tab.
+
+    `handle_challenge=true` waits out a detected bot challenge before returning
+    and adds a `challenge` key (type, resolution, solved, reason).
+    """
     return _run(name, pm, bl, tracker, "navigate", body.model_dump())
 
 

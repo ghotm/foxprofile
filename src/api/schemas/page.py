@@ -6,6 +6,13 @@ from pydantic import BaseModel, Field
 class NavigateRequest(BaseModel):
     url: str
     wait_until: Literal["load", "domcontentloaded", "networkidle", "commit"] = "load"
+    handle_challenge: bool = Field(
+        False,
+        description=(
+            "Wait out a detected bot challenge (Cloudflare and friends) before returning; "
+            "adds a `challenge` key with its type and resolution"
+        ),
+    )
 
 
 class ClickRequest(BaseModel):
