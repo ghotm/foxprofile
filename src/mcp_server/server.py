@@ -286,6 +286,18 @@ async def check_profile_ip(name: str) -> dict:
     return await _arequest("GET", f"/profiles/{_quote(name)}/ip-check")
 
 
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True))
+async def check_geo(proxy: str = "", timezone: str = "", locale: str = "") -> dict:
+    """Preview a proxy + timezone + locale combination BEFORE saving it to a profile: report the
+    exit IP's country and city, the timezone the browser would pick automatically, the suggested
+    locale, and warnings when the timezone/locale conflict with that country.
+    Empty strings mean "not given" and are left out of the request. This does not touch a
+    profile: use check_proxy to test whether a proxy connects and what IP it exits from, and
+    check_profile_ip to inspect the exit IP of an already saved profile."""
+    body = {k: v for k, v in {"proxy": proxy, "timezone": timezone, "locale": locale}.items() if v}
+    return await _arequest("POST", "/proxy/geo-check", body)
+
+
 # --- Shared WebSocket session -----------------------------------------------
 
 
@@ -330,16 +342,25 @@ async def browser_export_ws_state(profile: str) -> dict:
 
 
 @mcp.tool(annotations=_PAGE_ACT)
-async def browser_navigate(profile: str, url: str, handle_challenge: bool = False) -> dict:
+async def browser_navigate(
+    profile: str,
+    url: str,
+    handle_challenge: bool = False,
+    wait_until: Literal["load", "domcontentloaded", "networkidle", "commit"] = "load",
+) -> dict:
     """Open a URL (http/https) in the profile's active tab.
     handle_challenge waits for supported bot challenges (Cloudflare, Imperva, Akamai,
     DDoS-Guard, AWS WAF, DataDome, Anubis) and in-page widgets (Turnstile, ALTCHA,
     Friendly Captcha, CAP, GeeTest, Shumei); the reply then carries a "challenge" object
-    with type/resolution and this action may take up to 90 seconds."""
+    with type/resolution and this action may take up to 90 seconds.
+    wait_until decides when navigation counts as finished: "load" (default, the load event),
+    "domcontentloaded" (HTML parsed, subresources still loading), "networkidle" (no network
+    activity for 500 ms, slowest on busy pages) or "commit" (navigation committed, page may
+    still be blank)."""
     return await _arequest(
         "POST",
         _page(profile, "navigate"),
-        {"url": url, "handle_challenge": handle_challenge},
+        {"url": url, "handle_challenge": handle_challenge, "wait_until": wait_until},
     )
 
 
@@ -382,13 +403,31 @@ async def browser_type(
     text: str,
     submit: bool = False,
     clear: bool = True,
+    timeout_ms: int = 10_000,
 ) -> dict:
-    """Type into a field. submit=True presses Enter afterwards; clear=False appends."""
+    """Type into the field matching a Playwright selector. submit=True presses Enter
+    afterwards; clear=False appends. timeout_ms bounds how long to wait for the field."""
     return await _arequest(
         "POST",
         _page(profile, "type"),
-        {"selector": selector, "text": text, "submit": submit, "clear": clear},
+        {
+            "selector": selector,
+            "text": text,
+            "submit": submit,
+            "clear": clear,
+            "timeout": timeout_ms,
+        },
     )
+
+
+@mcp.tool(annotations=_PAGE_ACT)
+async def browser_keyboard(profile: str, text: str) -> dict:
+    """Type text into the element that currently has focus, with real keyboard events.
+    Unlike browser_type this takes no selector: click the field first with browser_click
+    (or press Tab) and then send the text here. Use browser_type when you already have a
+    selector, and this when the page moves focus itself (custom dropdowns, OTP boxes,
+    contenteditable areas) or a selector is hard to write."""
+    return await _arequest("POST", _page(profile, "keyboard"), {"text": text})
 
 
 @mcp.tool(annotations=_PAGE_ACT)

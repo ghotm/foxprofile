@@ -194,8 +194,8 @@ Then just ask, e.g. *"Open profile tiktok-us-02, go to tiktok.com and send me a 
 | Group | Tools |
 | --- | --- |
 | Profiles | `list_profiles`, `get_profile`, `create_profile`, `update_profile`, `delete_profile`, `launch_profile`, `stop_profile`, `running_profiles` |
-| Cookies & fingerprints | `export_cookies`, `import_cookies`, `get_fingerprint`, `reset_fingerprint`, `check_proxy`, `check_profile_ip` |
-| Page | `browser_navigate`, `browser_back`, `browser_snapshot`, `browser_get_text`, `browser_click`, `browser_click_at`, `browser_type`, `browser_press`, `browser_wait_for`, `browser_screenshot`, `browser_evaluate` |
+| Cookies & fingerprints | `export_cookies`, `import_cookies`, `get_fingerprint`, `reset_fingerprint`, `check_proxy`, `check_profile_ip`, `check_geo` |
+| Page | `browser_navigate`, `browser_back`, `browser_snapshot`, `browser_get_text`, `browser_click`, `browser_click_at`, `browser_type`, `browser_keyboard`, `browser_press`, `browser_wait_for`, `browser_screenshot`, `browser_evaluate` |
 | Tabs | `browser_tabs`, `browser_tab_new`, `browser_tab_select`, `browser_tab_close` |
 | Shared session & CAPTCHA | `browser_get_ws`, `browser_ws_lock`, `browser_ws_unlock`, `browser_export_ws_state`, `browser_detect_captcha`, `browser_solve_captcha` |
 `delete_profile` refuses a running profile, then removes its data directory and fingerprint with it — there is no undo. It is the only tool that destroys a whole account's data, so an agent has to name that profile explicitly. Only `http`, `https` and `about:blank` can be opened; `file://` and `about:config` are blocked.

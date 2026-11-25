@@ -194,8 +194,8 @@ Claude Desktop 只能启动本地 MCP server：在同一台机器上使用 `foxp
 | 分组 | 工具 |
 | --- | --- |
 | Profile | `list_profiles`, `get_profile`, `create_profile`, `update_profile`, `delete_profile`, `launch_profile`, `stop_profile`, `running_profiles` |
-| Cookie 与 fingerprint | `export_cookies`, `import_cookies`, `get_fingerprint`, `reset_fingerprint`, `check_proxy`, `check_profile_ip` |
-| 页面 | `browser_navigate`, `browser_back`, `browser_snapshot`, `browser_get_text`, `browser_click`, `browser_click_at`, `browser_type`, `browser_press`, `browser_wait_for`, `browser_screenshot`, `browser_evaluate` |
+| Cookie 与 fingerprint | `export_cookies`, `import_cookies`, `get_fingerprint`, `reset_fingerprint`, `check_proxy`, `check_profile_ip`, `check_geo` |
+| 页面 | `browser_navigate`, `browser_back`, `browser_snapshot`, `browser_get_text`, `browser_click`, `browser_click_at`, `browser_type`, `browser_keyboard`, `browser_press`, `browser_wait_for`, `browser_screenshot`, `browser_evaluate` |
 | 标签页 | `browser_tabs`, `browser_tab_new`, `browser_tab_select`, `browser_tab_close` |
 | 共享会话与验证码 | `browser_get_ws`, `browser_ws_lock`, `browser_ws_unlock`, `browser_export_ws_state`, `browser_detect_captcha`, `browser_solve_captcha` |
 `delete_profile` 会先拒绝仍在运行的 profile，然后连同它的数据目录与 fingerprint 一起删除，无法恢复。它是唯一会销毁整个账号数据的工具，因此 agent 必须显式点名对应 profile。只能打开 `http`、`https` 和 `about:blank`；`file://` 和 `about:config` 被阻止。

@@ -21,6 +21,7 @@ def test_ws_tools_are_registered():
     names = _tool_names()
     assert {"browser_get_ws", "browser_ws_lock", "browser_ws_unlock"} <= names
     assert {"browser_export_ws_state", "browser_detect_captcha", "browser_solve_captcha"} <= names
+    assert {"browser_keyboard", "check_geo"} <= names
 
 
 def test_profile_delete_tool_is_registered():
@@ -93,11 +94,54 @@ def test_navigate_always_sends_handle_challenge(monkeypatch):
     monkeypatch.setattr(server, "_request", lambda *a, **k: calls.append((a, k)) or {})
     run(server.browser_navigate("alice", "https://example.com"))
     body = calls[0][0][2]
-    assert body["handle_challenge"] is False
+    assert body == {"url": "https://example.com", "handle_challenge": False, "wait_until": "load"}
 
     run(server.browser_navigate("alice", "https://example.com", handle_challenge=True))
     body = calls[1][0][2]
     assert body["handle_challenge"] is True
+
+
+def test_navigate_passes_wait_until(monkeypatch):
+    calls = []
+    monkeypatch.setattr(server, "_request", lambda *a, **k: calls.append((a, k)) or {})
+    run(server.browser_navigate("alice", "https://example.com", wait_until="networkidle"))
+    body = calls[0][0][2]
+    assert body["wait_until"] == "networkidle"
+
+
+def test_browser_type_sends_timeout_not_timeout_ms(monkeypatch):
+    # MCP calls the parameter timeout_ms; the REST field is `timeout` (as browser_click does).
+    calls = []
+    monkeypatch.setattr(server, "_request", lambda *a, **k: calls.append((a, k)) or {})
+    run(server.browser_type("alice", "#email", "a@b.c"))
+    body = calls[0][0][2]
+    assert body["timeout"] == 10_000
+    assert "timeout_ms" not in body
+
+    run(server.browser_type("alice", "#email", "a@b.c", timeout_ms=30_000))
+    body = calls[1][0][2]
+    assert body["timeout"] == 30_000
+
+
+def test_browser_keyboard_posts_text_to_focused_element(monkeypatch):
+    calls = []
+    monkeypatch.setattr(server, "_request", lambda *a, **k: calls.append((a, k)) or {})
+    assert run(server.browser_keyboard("alice", "hello")) == {}
+    method, path, body = calls[0][0]
+    assert (method, path) == ("POST", "/browser/alice/page/keyboard")
+    assert body == {"text": "hello"}
+
+
+def test_check_geo_sends_only_non_empty_keys(monkeypatch):
+    calls = []
+    monkeypatch.setattr(server, "_request", lambda *a, **k: calls.append((a, k)) or {})
+    run(server.check_geo(proxy="socks5://1.2.3.4:1080", timezone="Asia/Shanghai"))
+    method, path, body = calls[0][0]
+    assert (method, path) == ("POST", "/proxy/geo-check")
+    assert body == {"proxy": "socks5://1.2.3.4:1080", "timezone": "Asia/Shanghai"}
+
+    run(server.check_geo())
+    assert calls[1][0][2] == {}
 
 
 def test_get_ws_uses_get_endpoint(monkeypatch):
