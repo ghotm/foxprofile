@@ -567,6 +567,15 @@ def test_success_probe_failure_is_not_success() -> None:
 # ---------------------------------------------------------------- 挂载探测
 
 
+def test_dom_only_probes_stay_in_the_isolated_world() -> None:
+    """GeeTest 的探针只读 DOM/canvas，不碰页面 JS 对象，因此都不该带 ``mw:``。"""
+    page = _FakePage(verified=True)
+    assert run(geetest_solver.is_geetest_solved(page)) is True
+    assert run(geetest_solver.has_geetest_slide(page, Budget(1_000))) is False
+    assert page.evaluations
+    assert all(not expression.startswith("mw:") for expression, _ in page.evaluations)
+
+
 def test_has_geetest_slide_detects_a_visible_widget_immediately() -> None:
     page = _FakePage(widget={"visible": True, "initializing": False})
     assert run(geetest_solver.has_geetest_slide(page, Budget(1_000))) is True

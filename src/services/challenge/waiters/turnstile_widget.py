@@ -28,7 +28,7 @@ from src.core.logging import get_logger
 
 from ..budget import Budget
 from ..types import Resolution
-from .base import WaitPage, elapsed_ms, quietly
+from .base import WaitPage, elapsed_ms, main_world, quietly
 
 logger = get_logger("challenge.turnstile")
 
@@ -123,7 +123,8 @@ async def _token_ready(page: WaitPage, watch: _NodeWatch) -> bool:
         elif watch.seen:
             # 节点曾经在、现在没了：token 很可能已经生成并被页面回调消费。
             return True
-    return _has_token(await _evaluate(page, _TURNSTILE_API_JS))
+    # turnstile 全局与 getResponse() 都在页面世界，隔离世界读到的是 undefined。
+    return _has_token(await _evaluate(page, main_world(_TURNSTILE_API_JS)))
 
 
 async def wait_turnstile_widget(

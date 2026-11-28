@@ -44,7 +44,7 @@ from src.core.logging import get_logger
 from src.services.challenge.budget import Budget
 from src.services.challenge.pow.friendly import solve_friendly_v1
 from src.services.challenge.types import Resolution
-from src.services.challenge.waiters.base import WaitPage, elapsed_ms, quietly
+from src.services.challenge.waiters.base import WaitPage, elapsed_ms, main_world, quietly
 
 logger = get_logger("challenge.solver.friendly")
 
@@ -140,13 +140,15 @@ async def _evaluate(page: WaitPage, script: str) -> object | None:
 
 async def _probe(page: WaitPage) -> Mapping[str, Any] | None:
     """读一次 widget 状态；页面读不到或返回畸形时给 ``None``。"""
-    payload = await _evaluate(page, _STATE_JS)
+    # frcWidget/getState/getResponse 都是 widget 写在页面世界里的对象，隔离世界读不到。
+    payload = await _evaluate(page, main_world(_STATE_JS))
     return payload if isinstance(payload, Mapping) else None
 
 
 async def _invoke_start(page: WaitPage) -> bool:
     """调用一次 ``frcWidget.start()``；入口缺失、抛错或整次 evaluate 失败都返回 False。"""
-    return await _evaluate(page, _START_JS) is True
+    # start() 挂在页面世界的 frcWidget 上，隔离世界拿到的是 undefined。
+    return await _evaluate(page, main_world(_START_JS)) is True
 
 
 def _is_verified(state: Mapping[str, Any]) -> bool:

@@ -110,6 +110,16 @@ def test_probe_checks_the_hidden_input_and_the_widget_state():
     assert "getState" in script
 
 
+def test_both_probes_run_in_the_page_main_world():
+    """``getState()``/``verify()`` 只在页面世界可见，两个探针都必须带 ``mw:``。"""
+    page = _FakePage([_state(), _state(verified=True)])
+    assert run(solve_altcha(page, Budget(500), poll_ms=1)) == "ok"
+
+    assert page.scripts[0].startswith("mw:")
+    verify_script = next(item for item in page.scripts if "altcha-verify" in item)
+    assert verify_script.startswith("mw:")
+
+
 def test_verify_is_invoked_exactly_once_and_polling_reaches_ok():
     page = _FakePage([_state(), _state(), _state(verified=True)])
     assert run(solve_altcha(page, Budget(500), poll_ms=1)) == "ok"

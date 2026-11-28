@@ -35,7 +35,7 @@ from typing import Any
 from src.core.logging import get_logger
 from src.services.challenge.budget import Budget
 from src.services.challenge.types import Resolution
-from src.services.challenge.waiters.base import WaitPage, elapsed_ms, quietly
+from src.services.challenge.waiters.base import WaitPage, elapsed_ms, main_world, quietly
 
 logger = get_logger("challenge.solver.altcha")
 
@@ -100,13 +100,15 @@ async def _evaluate(page: WaitPage, script: str) -> object | None:
 
 async def _probe(page: WaitPage) -> Mapping[str, Any] | None:
     """读一次 widget 状态；页面读不到或返回畸形时给 ``None``。"""
-    payload = await _evaluate(page, _STATE_JS)
+    # getState()/verify 是自定义元素在页面世界上的方法，隔离世界取不到，必须走主世界。
+    payload = await _evaluate(page, main_world(_STATE_JS))
     return payload if isinstance(payload, Mapping) else None
 
 
 async def _invoke_verify(page: WaitPage) -> bool:
     """调用一次 ``verify()``；入口缺失、同步抛错或整次 evaluate 失败都返回 False。"""
-    return await _evaluate(page, _VERIFY_JS) is True
+    # verify() 只挂在页面世界的 widget 实例上，隔离世界看到的是 undefined。
+    return await _evaluate(page, main_world(_VERIFY_JS)) is True
 
 
 def _is_verified(state: Mapping[str, Any]) -> bool:

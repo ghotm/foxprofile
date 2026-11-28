@@ -261,6 +261,14 @@ def test_unsupported_widget_is_captcha_required_without_clicking(reason: str) ->
     assert budget.remaining() > 1_000
 
 
+def test_probes_stay_in_the_isolated_world() -> None:
+    """两个探针只读 DOM，不需要页面 JS 对象，因此都不该带 ``mw:`` 前缀。"""
+    page = _FakePage(widget=None, initializing=False)
+    assert run(shumei_solver.has_shumei_widget(page, Budget(1_000))) is False
+    assert page.evaluations
+    assert all(not text.startswith("mw:") for text, _ in page.evaluations)
+
+
 def test_widget_probe_js_keeps_the_source_predicates() -> None:
     """``shumei.ts:12-18,46-56``：状态/初始化两个探针的关键判据逐字照抄。"""
     page = _FakePage(widget=None, initializing=False)

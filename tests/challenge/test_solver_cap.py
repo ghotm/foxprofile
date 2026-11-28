@@ -111,8 +111,10 @@ class _FakePage:
         self.solve_calls: list[object] = []
         self.trigger_calls: list[object] = []
         self.token_calls: list[object] = []
+        self.scripts: list[str] = []
 
     async def evaluate(self, script: str, arg: object = None) -> object:
+        self.scripts.append(script)
         if "cap-state" in script:
             self.state_calls += 1
             self.events.append(("state", self.state_calls))
@@ -454,3 +456,37 @@ def test_token_script_reads_the_raw_index_without_a_visibility_filter():
     assert "data-cap-hidden-field-name" in script
     assert '"cap-token"' in script
     assert "tokenValue" in script
+
+
+def test_page_world_probes_are_prefixed_but_the_trigger_is_not():
+    """``tokenValue``/``solve()`` 在页面世界；trigger 只是 open shadow root 里的 DOM。"""
+    page = _FakePage(
+        [
+            _state(_widget(can_solve=True)),
+            _state(_widget(token="tok", can_solve=True)),
+        ],
+        tokens=["tok"],
+    )
+    assert run(solve_cap(page, Budget(500), poll_ms=1, discover_ms=30)) == "ok"
+
+    state_script = next(item for item in page.scripts if "cap-state" in item)
+    solve_script = next(item for item in page.scripts if "cap-solve" in item)
+    token_script = next(item for item in page.scripts if "cap-token" in item)
+    assert state_script.startswith("mw:")
+    assert solve_script.startswith("mw:")
+    assert token_script.startswith("mw:")
+
+
+def test_trigger_probe_stays_in_the_isolated_world():
+    """trigger 只读 DOM 与 open shadow root，隔离世界就能读，不该加 ``mw:``。"""
+    page = _FakePage(
+        [
+            _state(_widget(trigger=True)),
+            _state(_widget(token="tok", trigger=True)),
+        ],
+        tokens=["tok"],
+    )
+    assert run(solve_cap(page, Budget(500), poll_ms=1, discover_ms=30)) == "ok"
+
+    trigger_script = next(item for item in page.scripts if "cap-trigger" in item)
+    assert not trigger_script.startswith("mw:")

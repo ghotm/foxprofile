@@ -125,7 +125,7 @@
         <div class="geetest_slice geetest_slice_bg" id="gt-piece"></div>
       </div>
       <div class="geetest_slider" id="gt-track">
-        <div class="geetest_btn" id="gt-handle"></div>
+        <div class="geetest_btn geetest_slider_button" id="gt-handle"></div>
       </div>
       <div style="padding: 10px 12px 12px">
         <p class="geetest_result_tips" id="gt-tips"></p>
@@ -141,7 +141,7 @@
     <ul>
       <li>发现：<code>.geetest_bg</code>（挑战图）可见，求解器不必点「验证按钮」直接进入几何就绪窗口。</li>
       <li>取图：<code>.geetest_bg</code> / <code>.geetest_slice_bg</code> 的 <code>background-image</code> 指向 <code>/demos/geetest/assets</code>；主路径用 NCC 在背景里找拼图块纹理。</li>
-      <li>拖动：轨道 <code>.geetest_slider</code> 宽 320、手柄 <code>.geetest_btn</code> 宽 40，比例 <code>(320-40)/(340-60)=1</code>，所以求解器算出的距离就是块的位移。</li>
+      <li>拖动：轨道 <code>.geetest_slider</code> 宽 320、手柄 <code>.geetest_btn.geetest_slider_button</code> 宽 40，比例 <code>(320-40)/(340-60)=1</code>，所以求解器算出的距离就是块的位移。</li>
       <li>成功判据：通过后根节点带上 <code>geetest_captcha geetest_lock_success</code> 且可见。</li>
       <li>重试：失败时 <code>.geetest_result_tips</code> 出现失败文案、<code>.geetest_refresh</code> 可见，求解器会点它换新题。</li>
     </ul>

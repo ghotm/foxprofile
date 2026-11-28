@@ -1,4 +1,4 @@
-"""等待器共享的浏览器抽象与轮询小工具。
+"""挑战层共享的浏览器抽象、主世界脚本前缀与轮询小工具。
 
 这里只声明等待器真正用到的那几个 Playwright 能力，测试用 fake 实现即可；
 真正的 ``Page`` 对象由 runner 侧传入（M3 接线）。刻意不 import ``playwright``：
@@ -26,6 +26,23 @@ class CookieJar(Protocol):
     """``page.context`` 上等待器会用到的那一个方法。"""
 
     async def cookies(self) -> list[dict[str, object]]: ...
+
+
+# Camoufox 选择主世界的脚本前缀；启动侧开了 ``main_world_eval`` 才生效。
+MAIN_WORLD_PREFIX = "mw:"
+
+
+def main_world(script: str) -> str:
+    """给脚本加主世界前缀，让它在页面世界而不是隔离世界求值。
+
+    Camoufox 的 ``page.evaluate`` 默认跑在隔离世界：页面自己的全局变量、自定义
+    元素的构造器与原型方法在那里都看不到（``altcha-widget.verify`` 会是
+    ``undefined``，``el.tokenValue`` 也是空）。需要读页面 JS 对象时必须走主世界，
+    Camoufox 用 ``mw:`` 前缀选择它；前提是启动配置开了 ``main_world_eval``（只设
+    ``allowMainWorld`` 能力位）。能力位没开时前缀不会让情况变坏：脚本照旧取不到
+    对象，与不加前缀的行为一致。纯 DOM 读取不必加——隔离世界同样能读 DOM。
+    """
+    return MAIN_WORLD_PREFIX + script
 
 
 def hostname_of(url: str | None) -> str:

@@ -403,6 +403,16 @@ def test_probe_failure_is_treated_as_no_widget():
     assert page.start_calls == 0
 
 
+def test_probe_and_start_run_in_the_page_main_world():
+    """``frcWidget``/``getState``/``start`` 都在页面世界，两个探针都必须带 ``mw:``。"""
+    page = _FakePage([_state(can_start=True), _state(can_start=True, verified=True)])
+    assert run(solve_friendly(page, Budget(500), poll_ms=1)) == "ok"
+
+    assert page.scripts[0].startswith("mw:")
+    start_script = next(item for item in page.scripts if "friendly-start" in item)
+    assert start_script.startswith("mw:")
+
+
 # ---------------------------------------------------------------- 预算
 
 

@@ -134,6 +134,17 @@ def test_turnstile_api_errors_are_treated_as_no_token():
     assert run(wait_turnstile_widget(page, Budget(30), poll_ms=1)) == "timeout"
 
 
+def test_only_the_api_probe_runs_in_the_page_main_world():
+    """``getResponse()`` 在页面世界；隐藏输入只是 DOM，隔离世界就能读。"""
+    page = _FakePage(present=False, api=LONG_TOKEN)
+    assert run(wait_turnstile_widget(page, Budget(500), poll_ms=1)) == "ok"
+
+    dom_script = next(item for item in page.scripts if "cf-turnstile-response" in item)
+    api_script = next(item for item in page.scripts if "getResponse" in item)
+    assert not dom_script.startswith("mw:")
+    assert api_script.startswith("mw:")
+
+
 # ---------------------------------------------------------------- 判据 ③：节点被消费
 
 

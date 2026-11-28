@@ -60,6 +60,8 @@ _FRAME_CLICK_SELECTORS = (
 
 # ``challengeWait.ts:186-204``：在帧内递归收集所有 ``shadowRootUnl``（含嵌套
 # shadow root）。``document`` 自身没有 shadowRootUnl，这里按源实现从 document 开始。
+# 刻意**不加** ``mw:``：``shadowRootUnl`` 是 forceScopeAccess 在 system principal
+# 沙箱里补的 getter，加前缀会切到页面世界，反而读不到 closed shadow root。
 _SHADOW_ROOTS_JS = """
 () => {
   const roots = [];

@@ -304,6 +304,10 @@ def test_a_clicks_the_visible_shadow_checkbox():
     assert rec.clicks == [_Click("checkbox", 2000, False, None)]
     assert any("shadowRootUnl" in script for script in rec.scripts)
     assert any("input[type=" in script for script in rec.scripts)
+    # shadowRootUnl 是 forceScopeAccess 在 system principal 沙箱里补的，加 ``mw:``
+    # 会切到页面世界反而读不到 closed shadow root。
+    roots_script = next(script for script in rec.scripts if "shadowRootUnl" in script)
+    assert not roots_script.startswith("mw:")
     _assert_no_leaks(rec)
 
 

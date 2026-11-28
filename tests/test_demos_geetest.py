@@ -221,6 +221,14 @@ def test_page_provides_every_selector_the_solver_reads():
     assert "geetest_lock_success" in PAGE
 
 
+def test_page_handle_carries_the_solver_drag_selector():
+    """v3 手柄选择器是 ``DRAG_HANDLE_V3``；demo 的手柄必须命中它，否则拖动永远找不到手柄。"""
+    assert "geetest_slider_button" in geetest_solver.DRAG_HANDLE_V3
+    assert 'class="geetest_btn geetest_slider_button"' in PAGE
+    # 拖动 JS 仍按 id 取手柄，加类名不影响现有交互。
+    assert 'document.getElementById("gt-handle")' in PAGE
+
+
 def test_page_keeps_the_geometry_the_solver_assumes():
     # 求解器的轨道比例是 (轨道宽-手柄宽)/(背景宽-块宽)，页面必须给出同样的数字。
     assert demos.GEETEST_TRACK_WIDTH - demos.GEETEST_HANDLE_WIDTH == (

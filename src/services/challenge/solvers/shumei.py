@@ -170,7 +170,11 @@ class _WidgetState:
 
 
 async def _evaluate(page: ShumeiPage, expression: str, arg: object = None) -> object | None:
-    """``page.evaluate`` 的安静版本：导航/脚本异常一律当作 ``None``。"""
+    """``page.evaluate`` 的安静版本：导航/脚本异常一律当作 ``None``。
+
+    这里所有脚本都只读 DOM，不碰页面 JS 对象，所以不加 ``mw:`` 前缀；隔离世界
+    读 DOM 与主世界没有区别。
+    """
     try:
         return await page.evaluate(expression, arg)
     except Exception as error:  # noqa: BLE001 - 源 ``:36,57`` 处处 .catch()

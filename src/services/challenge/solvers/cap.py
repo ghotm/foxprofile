@@ -45,7 +45,7 @@ from typing import Any, Protocol
 from src.core.logging import get_logger
 from src.services.challenge.budget import Budget
 from src.services.challenge.types import Resolution
-from src.services.challenge.waiters.base import elapsed_ms, quietly
+from src.services.challenge.waiters.base import elapsed_ms, main_world, quietly
 
 logger = get_logger("challenge.solver.cap")
 
@@ -161,7 +161,8 @@ async def _evaluate(page: CapPage, script: str, arg: object = None) -> object | 
 
 async def _probe(page: CapPage) -> Mapping[str, Any] | None:
     """读一次页面状态；读不到、返回畸形或结构不对时给 ``None``。"""
-    payload = await _evaluate(page, _STATE_JS)
+    # tokenValue 与 solve() 是 cap-widget 在页面世界上的属性/方法，隔离世界看不到。
+    payload = await _evaluate(page, main_world(_STATE_JS))
     if not isinstance(payload, Mapping):
         return None
     if not isinstance(payload.get("widgets"), list):
@@ -244,9 +245,11 @@ async def _discover(
 async def _drive(page: CapPage, widget: Mapping[str, Any], index: int) -> bool:
     """驱动一个 widget：优先 ``solve()``，否则点 trigger（``cap.ts:51-67``）。"""
     if widget.get("canSolve"):
-        return await _evaluate(page, _SOLVE_JS, index) is True
+        # solve() 是页面世界的自定义元素方法，隔离世界取不到，必须走主世界。
+        return await _evaluate(page, main_world(_SOLVE_JS), index) is True
     if not widget.get("hasTrigger") or widget.get("triggerDisabled"):
         return False
+    # trigger 只是 open shadow root 里的普通 DOM，隔离世界就能读，不需要主世界前缀。
     point = await _evaluate(page, _TRIGGER_JS, index)
     if not isinstance(point, Mapping):
         return False
@@ -279,7 +282,8 @@ async def _await_token(
     短暂不可见时，token 仍可能已经填入，源在这种情况下会照常读到。
     """
     while not budget.expired():
-        token = await _evaluate(page, _TOKEN_JS, index)
+        # tokenValue 是页面世界的属性（hidden input 只是兜底），必须走主世界才能读到。
+        token = await _evaluate(page, main_world(_TOKEN_JS), index)
         if isinstance(token, str) and token:
             return True
         # ``Budget.sleep`` 自己按 deadline 截断，不会越过总预算。
