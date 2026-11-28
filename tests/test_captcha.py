@@ -589,10 +589,13 @@ def test_desktop_launch_config_injects_the_captcha_addon(monkeypatch, tmp_path):
     assert seen["addons"] == [str(addon)]
 
 
-def test_desktop_launch_config_is_unchanged_without_the_switch(monkeypatch, tmp_path):
+def test_desktop_launch_keeps_the_main_world_without_the_captcha_switch(monkeypatch, tmp_path):
+    # 内置挑战求解器（ALTCHA/Friendly/CAP/Turnstile）靠 ``mw:`` 读页面 JS 对象，
+    # 而 Camoufox 只在 main_world_eval 为真时才允许主世界脚本。它与 captcha
+    # 插件开关无关，所以关掉插件也必须保持开启。
     seen = _desktop_launch_kwargs(monkeypatch, tmp_path, captcha_on=False)
 
-    assert seen["main_world_eval"] is False
+    assert seen["main_world_eval"] is True
     assert seen["addons"] == []
 
 

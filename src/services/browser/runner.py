@@ -342,7 +342,11 @@ async def run_ws(
             "fingerprint": fingerprint_data,
             "virtual_display": virtual_display,
             "addons": addons_for(profile),
-            "main_world_eval": profile.captcha,
+            # 恒开主世界：内置挑战求解器（ALTCHA/Friendly/CAP/Turnstile）用 ``mw:``
+            # 前缀读页面里的 JS 对象，而 Camoufox 只在 ``main_world_eval`` 为真时才允许
+            # 主世界脚本。它只是「允许」：没加前缀的 evaluate 仍走隔离世界，所以公开的
+            # evaluate 动作行为不变；此前绑在 captcha 开关上，导致不开插件就解不了挑战。
+            "main_world_eval": True,
             "geoip": ip,
             **geo_overrides(timezone, locale),
         }
@@ -488,7 +492,11 @@ async def run_browser(
             # Only a launch that carries the captcha addon can solve CAPTCHAs;
             # both are no-ops while the profile's switch is off.
             "addons": addons_for(profile),
-            "main_world_eval": profile.captcha,
+            # 恒开主世界：内置挑战求解器（ALTCHA/Friendly/CAP/Turnstile）用 ``mw:``
+            # 前缀读页面里的 JS 对象，而 Camoufox 只在 ``main_world_eval`` 为真时才允许
+            # 主世界脚本。它只是「允许」：没加前缀的 evaluate 仍走隔离世界，所以公开的
+            # evaluate 动作行为不变；此前绑在 captcha 开关上，导致不开插件就解不了挑战。
+            "main_world_eval": True,
             **geo_overrides(timezone, locale),
         }
 
