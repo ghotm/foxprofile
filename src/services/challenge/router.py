@@ -21,6 +21,9 @@
   标题轮询、隐藏 input 的 token）可能早于一次没跟上的跳转，
   ``persistent_browser_wall`` 用结束后的页面内容与 URL 做最后裁决；仍是墙就把
   ``resolution`` 降级成 ``blocked``。
+- **非 ``ok`` 结论也要看一眼页面**。CF 间歇页可能在判定之后自行放行，
+  ``captcha-required`` / ``blocked`` / ``ip-blocked`` 若在终态复核里看不到墙，
+  就升级为 ``ok``；``timeout`` 是预算语义，不参与这次复核。
 """
 
 from __future__ import annotations
@@ -281,6 +284,41 @@ async def _final_outcome(
     return ChallengeOutcome(challenge, "ok")
 
 
+# 这些结论可能在页面自行放行之后才返回：CF 间歇页不保证等待器看到的就是终态。
+_NEGATIVE_RESOLUTIONS = frozenset({"captcha-required", "blocked", "ip-blocked"})
+
+
+async def _confirm_negative_outcome(
+    page: Any,
+    *,
+    url: str,
+    status: int | None,
+    challenge: ChallengeType,
+    resolution: Resolution,
+) -> ChallengeOutcome:
+    """非 ``ok`` 结论的终态复核：页面已经没有墙就升级为 ``ok``。
+
+    与 :func:`_final_outcome` 的区别是这里保留原 ``resolution`` 而不是降级：
+    复核只是给等待器/求解器一次"看走眼"的纠正机会。``page.content()`` 或复核
+    自身抛异常时静默降级，不能把异常冒泡到 REST，也不能把结论改成 ``ok``。
+    """
+    try:
+        html = await page.content()
+        wall = persistent_browser_wall(
+            html,
+            getattr(page, "url", "") or url,
+            None,
+            _final_status(status),
+            challenge,
+        )
+    except Exception as exc:  # noqa: BLE001 - 复核失败只保留原结论
+        logger.debug("非 ok 结论复核失败，保留 %s：%s", resolution, type(exc).__name__)
+        return ChallengeOutcome(challenge, resolution)
+    if wall is None:
+        return ChallengeOutcome(challenge, "ok")
+    return ChallengeOutcome(challenge, resolution)
+
+
 async def _embedded_outcome(
     page: Any, budget: Budget, *, url: str, status: int | None, html: str | bytes | None
 ) -> ChallengeOutcome:
@@ -319,7 +357,10 @@ async def route_challenge(
 
     ``html`` / ``headers`` / ``status`` 是 ``goto`` 之后那一份响应；``url`` 是
     请求的目标地址。等待器/求解器返回 ``ok`` 后会重新读取页面内容与当前 URL
-    复核：仍有墙则降级为 ``blocked``，``reason`` 取 ``Wall.reason``。
+    复核：仍有墙则降级为 ``blocked``，``reason`` 取 ``Wall.reason``。返回
+    ``captcha-required`` / ``blocked`` / ``ip-blocked`` 时同样复核一次：页面已经
+    没有墙就升级为 ``ok``（CF 间歇页可能在判定之后才自行放行）。``timeout`` 是
+    预算语义，不参与复核。
 
     分派顺序：等待器表 → 求解器表 → 仍未接线的 ``PAGE_CAPTCHA_TYPES`` →
     ``blocked``。默认两张表由不同执行者组成且互不重叠，覆盖参数只影响自己那张表；
@@ -370,6 +411,15 @@ async def route_challenge(
         return ChallengeOutcome(challenge, "blocked", reason=f"no waiter or solver for {challenge}")
 
     if resolution != "ok":
+        if resolution in _NEGATIVE_RESOLUTIONS:
+            # 等待器/求解器可能比页面慢半拍：CF 间歇页在我们判定之后自行放行。
+            return await _confirm_negative_outcome(
+                page,
+                url=url,
+                status=status,
+                challenge=challenge,
+                resolution=resolution,
+            )
         return ChallengeOutcome(challenge, resolution)
 
     # 首屏响应的 status/headers 在等待结束后已经过期（挑战通过往往伴随新的

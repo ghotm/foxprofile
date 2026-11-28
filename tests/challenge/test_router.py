@@ -371,9 +371,15 @@ def test_page_widgets_without_a_solver_report_captcha_required(
     ],
 )
 def test_solver_captcha_required_is_not_retried(challenge_type, html, status) -> None:
-    """求解器说需要人工就是定论：只调一次，不重试、不空转预算。"""
+    """求解器说需要人工就是定论：只调一次；页面仍有墙时保留原结论。"""
     solvers, calls = recording_solvers("captcha-required")
-    outcome = run_route(html, status=status, solvers=solvers)
+    outcome = run_route(
+        html,
+        status=status,
+        solvers=solvers,
+        # 页面现状仍是一堵墙：终态复核不会把结论升级成 ok。
+        page=FakePage(cf.CF_CHL_OPT_SCRIPT),
+    )
 
     assert outcome == ChallengeOutcome(challenge_type, "captcha-required")
     assert len(calls) == 1
@@ -467,16 +473,79 @@ def test_solver_ok_still_behind_a_wall_is_downgraded_to_blocked() -> None:
     assert outcome == ChallengeOutcome("altcha", "blocked", reason="cloudflare-wall")
 
 
-@pytest.mark.parametrize("resolution", ["timeout", "ip-blocked", "captcha-required", "blocked"])
-def test_non_ok_resolution_passes_through_without_a_wall_check(resolution) -> None:
-    waiters, _ = recording_waiters(resolution)
+def test_timeout_does_not_trigger_the_final_wall_check() -> None:
+    """``timeout`` 是预算语义：预算已耗尽，复核只会再多付一次页面探针。"""
+    waiters, _ = recording_waiters("timeout")
+    page = ExplodingContentPage(
+        akamai.AKAMAI_INTERSTITIAL,
+        message="timeout must not recheck the page",
+    )
     outcome = run_route(
         akamai.AKAMAI_INTERSTITIAL,
         status=403,
         waiters=waiters,
-        page=ExplodingContentPage(akamai.AKAMAI_INTERSTITIAL),
+        page=page,
     )
-    assert outcome == ChallengeOutcome("akamai", resolution)
+    assert outcome == ChallengeOutcome("akamai", "timeout")
+    assert page.content_calls == 0
+
+
+@pytest.mark.parametrize("resolution", ["captcha-required", "blocked", "ip-blocked"])
+def test_negative_resolution_still_behind_a_wall_keeps_the_verdict(resolution) -> None:
+    """非 ok 结论也要复核：页面现状仍有墙时保留原 resolution。"""
+    waiters, _ = recording_waiters(resolution)
+    outcome = run_route(
+        cf.CF_HEADER_PAGE,
+        headers={"cf-mitigated": "challenge"},
+        status=403,
+        waiters=waiters,
+        page=FakePage(cf.CF_CHL_OPT_SCRIPT),
+    )
+    assert outcome == ChallengeOutcome("cloudflare-interstitial", resolution)
+
+
+@pytest.mark.parametrize("resolution", ["captcha-required", "blocked", "ip-blocked"])
+def test_negative_recheck_exception_keeps_the_verdict(resolution) -> None:
+    """复核本身抛异常时静默降级：不能冒泡，也不能把结论改成 ok。"""
+    waiters, _ = recording_waiters(resolution)
+    page = ExplodingContentPage(
+        cf.CF_TITLE_INTERSTITIAL,
+        message="negative recheck failed",
+    )
+    outcome = run_route(
+        cf.CF_TITLE_INTERSTITIAL,
+        waiters=waiters,
+        page=page,
+    )
+    assert outcome == ChallengeOutcome("cloudflare-interstitial", resolution)
+    assert page.content_calls == 1
+
+
+def test_solver_captcha_required_on_a_clean_page_is_upgraded_to_ok() -> None:
+    """求解器判定需要人工，但页面已经自行放行：以页面现状为准。"""
+    solvers, _ = recording_solvers("captcha-required")
+    page = FakePage("<html><title>Owned</title><body>real content</body></html>")
+    outcome = run_route(
+        cf.CF_TURNSTILE_MARKUP[0],
+        status=200,
+        solvers=solvers,
+        page=page,
+    )
+    assert outcome == ChallengeOutcome("cloudflare-turnstile", "ok")
+    assert page.content_calls == 1
+
+
+def test_waiter_ip_blocked_on_a_clean_page_is_upgraded_to_ok() -> None:
+    """等待器判定 IP 被封，但页面已经自行放行：以页面现状为准。"""
+    waiters, _ = recording_waiters("ip-blocked")
+    page = FakePage("<html><title>Owned</title><body>real content</body></html>")
+    outcome = run_route(
+        cf.CF_TITLE_INTERSTITIAL,
+        waiters=waiters,
+        page=page,
+    )
+    assert outcome == ChallengeOutcome("cloudflare-interstitial", "ok")
+    assert page.content_calls == 1
 
 
 def test_ok_still_behind_a_wall_is_downgraded_to_blocked() -> None:

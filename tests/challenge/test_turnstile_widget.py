@@ -15,9 +15,15 @@ from typing import Any
 
 from src.services.challenge.budget import Budget
 from src.services.challenge.waiters import wait_turnstile_widget
+from tests.challenge.fixtures.cloudflare import CF_TURNSTILE_MARKUP
 
 LONG_TOKEN = "0.abcdefghijklmnop"  # 远长于 10
 TEN_CHARS = "0123456789"  # 恰好 10 个字符：仍不算通过
+TURNSTILE_HTML = CF_TURNSTILE_MARKUP[0]
+CLEAN_HTML = (
+    "<html><head><title>Done</title></head>"
+    "<body>You bypassed the Cloudflare challenge!</body></html>"
+)
 
 
 def run(coro: Any) -> Any:
@@ -37,6 +43,7 @@ class _FakePage:
         token: str | list[str] = "",
         present: bool | list[bool] = False,
         api: str | Exception | list[str | Exception] = "",
+        content: str | list[str] = "",
         aria_checked: bool = False,
         dom_error: Exception | None = None,
         clock: _Clock | None = None,
@@ -45,13 +52,22 @@ class _FakePage:
         self._token_steps = token if isinstance(token, list) else [token]
         self._present_steps = present if isinstance(present, list) else [present]
         self._api_steps = api if isinstance(api, list) else [api]
+        self._content_steps = content if isinstance(content, list) else [content]
         self.aria_checked = aria_checked
         self.dom_error = dom_error
         self.clock = clock
         self.step_seconds = step_seconds
         self.dom_calls = 0
         self.api_calls = 0
+        self.content_calls = 0
+        self._content_index = 0
         self.scripts: list[str] = []
+
+    async def content(self) -> str:
+        self.content_calls += 1
+        value = _step(self._content_steps, self._content_index)
+        self._content_index += 1
+        return value
 
     async def evaluate(self, script: str) -> object:
         # 注入 fake clock 时，每次探针推进一点时间，让轮询节奏可确定性复现。
@@ -159,6 +175,48 @@ def test_token_node_missing_from_the_start_is_never_consumed():
     page = _FakePage(token="", present=False)
     assert run(wait_turnstile_widget(page, Budget(30), poll_ms=1)) == "timeout"
     assert page.dom_calls > 1
+
+
+# ---------------------------------------------------------------- 判据 ④：widget 自行消失
+
+
+def test_widget_that_disappears_with_a_clean_page_is_ok():
+    """widget 曾存在、随后整页被换成正常内容：挑战已自行放行。"""
+    page = _FakePage(present=False, content=[TURNSTILE_HTML, CLEAN_HTML])
+    assert run(wait_turnstile_widget(page, Budget(500), poll_ms=1)) == "ok"
+    assert page.dom_calls == 2
+    assert page.content_calls == 2
+
+
+def test_widget_that_stays_on_the_page_is_not_ok():
+    """widget 一直在、页面仍命中 turnstile：不能因为读不到 token 就判通过。"""
+    page = _FakePage(present=False, content=TURNSTILE_HTML)
+    assert run(wait_turnstile_widget(page, Budget(30), poll_ms=1)) == "timeout"
+    assert page.content_calls > 1
+
+
+def test_no_widget_from_the_start_never_counts_as_success():
+    """首次观测就没有 widget：保持原语义，按超时/点击用尽处理。"""
+    page = _FakePage(present=False, content=CLEAN_HTML)
+    assert run(wait_turnstile_widget(page, Budget(30), poll_ms=1)) == "timeout"
+    assert page.content_calls == 1
+
+
+def test_no_widget_from_the_start_with_clicks_is_captcha_required():
+    page = _FakePage(present=False, content=CLEAN_HTML)
+    clicker = _Clicker()
+    result = run(
+        wait_turnstile_widget(
+            page,
+            Budget(5000),
+            click=clicker,
+            click_interval_ms=1,
+            max_clicks=2,
+            poll_ms=1,
+        )
+    )
+    assert result == "captcha-required"
+    assert clicker.calls == 2
 
 
 # ---------------------------------------------------------------- 勾选态不算成功

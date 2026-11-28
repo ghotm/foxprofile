@@ -13,6 +13,13 @@
 3. 曾经存在的 token 节点被移除 —— token 一生成就被页面的回调消费掉时，轮询看不到
    值，只能靠"节点消失"这个宽容证据（源实现已知的假阳性来源，``consumedToken``）。
 
+本模块另补一条**离线判据**：
+
+4. widget 曾经存在、随后整个消失，且 ``detect_challenge_type(html)`` 不再命中
+   ``cloudflare-turnstile`` / ``cloudflare-interstitial`` —— Cloudflare 间歇页
+   自行放行时是整页替换，widget 从不产生 token，只靠前三条会误判成
+   ``captcha-required``。首次观测就没有 widget 时**不**适用（保持原语义）。
+
 **勾选态不算成功**：``aria-checked=true`` 只说明点上了，token 还没出，必须继续轮询。
 
 点击不做在这里：调用方注入 ``click``（任务 6 传 ``click_cloudflare(page, budget,
@@ -27,13 +34,17 @@ from collections.abc import Awaitable, Callable, Mapping
 from src.core.logging import get_logger
 
 from ..budget import Budget
+from ..detect import detect_challenge_type
 from ..types import Resolution
-from .base import WaitPage, elapsed_ms, main_world, quietly
+from .base import WaitPage, content_of, elapsed_ms, main_world, quietly
 
 logger = get_logger("challenge.turnstile")
 
 # ``turnstile.ts:50``：字符串长度严格大于 10 才算 token（10 个字符仍不算）。
 _TOKEN_MIN_LENGTH = 10
+
+# 判据 ④：HTML 仍命中这两类就说明 widget / 间歇页还在，不能算放行。
+_WIDGET_CHALLENGE_TYPES = frozenset({"cloudflare-turnstile", "cloudflare-interstitial"})
 
 # 判据 ①：一次 evaluate 同时带回"节点是否存在"与"最长的一个 value"。
 # 用 querySelectorAll 而不是 querySelector，和源实现的 ``.some(valid)`` 一致：
@@ -107,13 +118,17 @@ async def _dom_state(page: WaitPage) -> tuple[bool, str] | None:
     return bool(payload.get("present")), value if isinstance(value, str) else ""
 
 
-async def _token_ready(page: WaitPage, watch: _NodeWatch) -> bool:
+async def _token_ready(
+    page: WaitPage, watch: _NodeWatch, state: tuple[bool, str] | None = None
+) -> bool:
     """按源实现的三条判据判断这一轮是否已经拿到 token。
 
     顺序照搬 ``turnstile.ts:65-73``：先看节点里的值，再看节点是否被消费，最后问
     ``turnstile.getResponse()``。``aria-checked`` 之类的勾选态完全不参与判定。
+    ``state`` 允许调用方复用本轮已经读到的 DOM 观测，避免重复 ``evaluate``。
     """
-    state = await _dom_state(page)
+    if state is None:
+        state = await _dom_state(page)
     if state is not None:
         present, value = state
         if _has_token(value):
@@ -125,6 +140,19 @@ async def _token_ready(page: WaitPage, watch: _NodeWatch) -> bool:
             return True
     # turnstile 全局与 getResponse() 都在页面世界，隔离世界读到的是 undefined。
     return _has_token(await _evaluate(page, main_world(_TURNSTILE_API_JS)))
+
+
+async def _widget_released(page: WaitPage) -> bool:
+    """判据 ④：读 HTML 判断 widget 是否已随挑战页一起消失。
+
+    调用方只在"此前见过 widget、这一轮 DOM 里已没有 token 节点"时调用，因此
+    "一开始就没有 widget"不会走到这里。HTML 读不到（导航中）时返回 ``False``，
+    不能把空文档当成干净页面。
+    """
+    html = await content_of(page)
+    if not html.strip():
+        return False
+    return detect_challenge_type(html) not in _WIDGET_CHALLENGE_TYPES
 
 
 async def wait_turnstile_widget(
@@ -140,8 +168,8 @@ async def wait_turnstile_widget(
 
     返回：
 
-    - ``ok``：三条判据任一成立（token 值、``turnstile.getResponse()``、token 节点
-      曾经存在后消失）；
+    - ``ok``：四条判据任一成立（token 值、``turnstile.getResponse()``、token 节点
+      曾经存在后消失、widget 曾经存在后整页被换成非挑战内容）；
     - ``captcha-required``：``click`` 给了，并且 ``max_clicks`` 次点击都做完、之后
       又观察过一轮仍无 token。点击用尽**先于**超时判定：即使此时预算也已耗尽，
       仍然报这个（"已经尽力点过了"比"再等也没用"更准确）；
@@ -159,14 +187,30 @@ async def wait_turnstile_widget(
     # 负间隔复刻"首轮立即点一次"（与 ``wait_cloudflare`` 的写法一致）。
     last_click = -click_interval_ms
     watch = _NodeWatch()
+    # 判据 ④ 的基线：widget 是否真的出现过。首次观测就读 HTML，若一开始就没有
+    # widget（``initial_checked`` 为真、``widget_seen`` 为假）则不再重复读页面。
+    widget_seen = False
+    initial_checked = False
 
     while True:
         if budget.expired():
             # 点击用尽先于超时判定：预算和点击同时耗尽时报 captcha-required。
             return "captcha-required" if click is not None and clicks_left == 0 else "timeout"
 
-        if await _token_ready(page, watch):
+        state = await _dom_state(page)
+        if await _token_ready(page, watch, state=state):
             return "ok"
+
+        # 判据 ④ 只在 DOM 里没有 token 节点时成立；首次观测必须先确认 widget
+        # 确实存在过，否则任何没有 widget 的页面都会秒判 ok。
+        if state is not None and not state[0]:
+            if not initial_checked:
+                html = await content_of(page)
+                if html.strip():
+                    initial_checked = True
+                    widget_seen = detect_challenge_type(html) in _WIDGET_CHALLENGE_TYPES
+            elif widget_seen and await _widget_released(page):
+                return "ok"
 
         if click is None:
             await budget.sleep(poll_ms)

@@ -195,6 +195,37 @@ def test_cloudflare_clearance_without_redirect_renavigates_once_then_blocks():
     assert page.goto_calls == [URL]
 
 
+def test_cloudflare_clearance_renavigation_keeps_watching_until_the_page_clears():
+    # 重导航后仍是挑战页不能立刻判 ip-blocked：CF 间歇页可能过几帧才自行放行。
+    page = _FakePage(
+        [CF_CHALLENGE_FORM, CF_CHALLENGE_FORM, CLEAN],
+        title=["Just a moment...", "Just a moment...", "Just a moment...", "Example"],
+        cookie_steps=[[cookie("cf_clearance", "v1")]],
+    )
+    result = run(wait_cloudflare(page, Budget(2000), url=URL, poll_ms=1, clearance_grace_ms=0))
+    assert result == "ok"
+    assert page.goto_calls == [URL]
+
+
+def test_cloudflare_clearance_renavigation_blocks_only_when_the_deadline_expires():
+    page = _FakePage(
+        CF_CHALLENGE_FORM,
+        title="Just a moment...",
+        cookie_steps=[[cookie("cf_clearance", "v1")]],
+    )
+    result = run(wait_cloudflare(page, Budget(200), url=URL, poll_ms=1, clearance_grace_ms=0))
+    assert result == "ip-blocked"
+    assert page.goto_calls == [URL]
+
+
+def test_cloudflare_without_clearance_never_reports_ip_blocked():
+    # 没有 clearance 就没有"重导航后仍被拒"的证据：预算耗尽只能是 timeout。
+    page = _FakePage(CF_CHALLENGE_FORM, title="Just a moment...")
+    result = run(wait_cloudflare(page, Budget(200), url=URL, poll_ms=1, clearance_grace_ms=0))
+    assert result == "timeout"
+    assert page.goto_calls == []
+
+
 # ---------------------------------------------------------------- Imperva
 
 

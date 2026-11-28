@@ -12,9 +12,10 @@
   导航中的瞬时正常标题）；
 - URL 是 CF 错误页（``/cdn-cgi/error/``、``error=1020``、``error=1015``）→
   ``ip-blocked``；
-- 见到 ``cf_clearance`` 但页面还没跳走 → 宽限期后自己 goto 原 URL 一次，
-  第二次仍是挑战页 → ``ip-blocked``；
-- 预算耗尽时一律 ``timeout``（``blocked`` 只留给确定性拒绝语义）。
+- 见到 ``cf_clearance`` 但页面还没跳走 → 宽限期后自己 goto 原 URL 一次，之后
+  继续观察（CF 间歇页可能过几帧才自行放行）；
+- 预算耗尽时通常 ``timeout``；只有"已带 clearance 重导航过且页面仍是挑战"才
+  ``ip-blocked``（``blocked`` 只留给确定性拒绝语义）。
 """
 
 from __future__ import annotations
@@ -59,6 +60,9 @@ async def wait_cloudflare(
     挑战页时驱动，首次活跃观测立即尝试一次，之后每 ``click_interval_ms`` 一次；
     回调的返回值/异常只进 debug 日志，不参与 ``Resolution`` 判定。
 
+    带 ``cf_clearance`` 重导航后不会立刻判 ``ip-blocked``：继续轮询到预算耗尽，
+    届时页面仍是挑战才报 ``ip-blocked``；没有 clearance 证据时只报 ``timeout``。
+
     边界说明：``click_interval_ms`` 应大于 0；传 ``0`` 或负数等于取消节流（每个
     活跃轮次都点一次）。源实现会在出现新的挑战帧时重置点击计时，这里没有移植
     （需要 ``page.frames``），默认 3 秒节流下差异可忽略。
@@ -74,6 +78,7 @@ async def wait_cloudflare(
     clearance_at: float | None = None
     clearance_value: str | None = None
     recovery_attempted = False
+    last_active = False
     # 源实现的 ``lastClickAttempt`` 初值为 0，而时钟是 epoch 毫秒，因此首次活跃
     # 观测就会尝试；这里用负间隔复刻同样的"首轮立即点一次"。
     last_click = -click_interval_ms
@@ -99,6 +104,7 @@ async def wait_cloudflare(
         except Exception:
             html = ""
         active = active_signal or is_cloudflare_page(html, headers)
+        last_active = active
 
         if not active and html.strip():
             inactive += 1
@@ -140,13 +146,6 @@ async def wait_cloudflare(
                     clearance_at = elapsed_ms(budget)
                     await budget.sleep(poll_ms)
                     continue
-                elif (
-                    target_url
-                    and recovery_attempted
-                    and elapsed_ms(budget) - clearance_at >= clearance_grace_ms
-                ):
-                    # 带 clearance 重导航后仍是挑战页：站点没接受这次求解。
-                    return "ip-blocked"
 
         # 只在"仍判定为挑战中"时驱动点击，并按 ``click_interval_ms`` 节流；
         # 点击链路只负责"点一下"，通过与否仍由上面的终态证据判定。
@@ -163,6 +162,8 @@ async def wait_cloudflare(
 
         await budget.sleep(poll_ms)
 
-    # 预算耗尽一律 ``timeout``（与源实现一致）：``blocked`` 只留给"确定性拒绝"
-    # 这类语义，不能因为慢求解就报封禁。
+    # 预算耗尽：带 clearance 重导航后仍是挑战页，才算"站点没接受这次求解"；
+    # 其余情况一律 ``timeout``（``blocked`` 只留给"确定性拒绝"这类语义）。
+    if recovery_attempted and last_active:
+        return "ip-blocked"
     return "timeout"
