@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 from typing import TYPE_CHECKING, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 
 from ...services.browser.launcher import BrowserControlError
 from ..dependencies import get_activity_tracker, get_browser_launcher, get_profile_manager
@@ -129,24 +130,51 @@ def wait_for(name: str, body: WaitRequest, pm=_PM, bl=_BL, tracker=_AT) -> dict:
     return _run(name, pm, bl, tracker, "wait_for", body.model_dump())
 
 
-@router.get("/screenshot", responses={200: {"content": {"image/png": {}}}})
+@router.get(
+    "/screenshot",
+    responses={200: {"content": {"image/png": {}, "image/jpeg": {}}}},
+)
 def screenshot(
     name: str,
+    request: Request,
     full_page: bool = False,
-    format: str = Query("png", pattern="^(png|json)$"),
+    format: str = Query("png", pattern="^(png|jpeg|json)$"),
+    quality: int = Query(75, ge=1, le=100),
     pm=_PM,
     bl=_BL,
     tracker=_AT,
 ) -> Any:
-    """PNG of the active tab; `format=json` returns it base64-encoded with url and title."""
-    result = _run(name, pm, bl, tracker, "screenshot", {"full_page": full_page})
+    """当前标签页的截图。
+
+    - ``format=png``（默认）或 ``jpeg``：返回裸图片字节，``Cache-Control: no-store``；
+      jpeg 配合 ``quality``（1..100，默认 75）可显著缩小轮询帧。
+    - ``format=json``：保持既有语义，返回 base64 + url/title 的 JSON，图片固定 png
+      （MCP 的 ``browser_screenshot`` 仍读 ``png_base64``）。
+    - 图片响应带 ``ETag``：请求带相同 ``If-None-Match`` 时返回 304 空响应，画面
+      静止时省掉整帧传输（服务端的截图成本仍在）。
+    - 截图固定 ``scale=css``：图像尺寸等于 CSS 像素，``POST /click-at`` 的坐标
+      与画面 1:1，不受 devicePixelRatio 影响。
+    """
+    # format=json 保持既有 JSON 语义：base64 里永远是 PNG。
+    image_format = "png" if format == "json" else format
+    result = _run(
+        name,
+        pm,
+        bl,
+        tracker,
+        "screenshot",
+        {"full_page": full_page, "image_format": image_format, "quality": quality},
+    )
     if format == "json":
         return result
-    return Response(
-        base64.b64decode(result["png_base64"]),
-        media_type="image/png",
-        headers={"Cache-Control": "no-store"},
-    )
+    key = "png_base64" if image_format == "png" else "image_base64"
+    data = base64.b64decode(result[key])
+    # ETag 按实际返回字节计算：字节不变（画面静止）就能命中 304。
+    etag = f'"{hashlib.blake2b(data, digest_size=8).hexdigest()}"'
+    headers = {"Cache-Control": "no-store", "ETag": etag}
+    if request.headers.get("if-none-match") == etag:
+        return Response(status_code=304, headers=headers)
+    return Response(data, media_type=f"image/{image_format}", headers=headers)
 
 
 @router.post("/evaluate")

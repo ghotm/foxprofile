@@ -34,7 +34,18 @@ class FakeLauncher:
     def control(self, name: str, action: str, params: dict, timeout: float = 60):
         self.calls.append((name, action, params, timeout))
         if action == "screenshot":
-            return {"png_base64": PNG, "url": "https://example.com", "title": "T"}
+            # 模拟 control.screenshot 的新返回：image_base64/image_format 恒定，
+            # png_base64 只在 png 时保留（MCP browser_screenshot 的兼容键）。
+            image_format = params.get("image_format", "png")
+            result = {
+                "image_base64": PNG,
+                "image_format": image_format,
+                "url": "https://example.com",
+                "title": "T",
+            }
+            if image_format == "png":
+                result["png_base64"] = PNG
+            return result
         return {"action": action, "params": params}
 
 
@@ -106,7 +117,7 @@ def api(tmp_path, monkeypatch):
             "/screenshot",
             {"params": {"format": "json"}},
             "screenshot",
-            {"full_page": False},
+            {"full_page": False, "image_format": "png", "quality": 75},
         ),
         ("get", "/tabs", {}, "tabs", {}),
     ],
@@ -132,8 +143,58 @@ def test_screenshot_forwards_full_page_as_a_bool(api, query, expected) -> None:
     )
 
     assert response.status_code == 200
-    assert launcher.calls == [("p", "screenshot", {"full_page": expected}, 60)]
+    assert launcher.calls == [
+        (
+            "p",
+            "screenshot",
+            {"full_page": expected, "image_format": "png", "quality": 75},
+            60,
+        )
+    ]
     assert touches == ["p"]
+
+
+def test_screenshot_jpeg_forwards_format_and_quality(api) -> None:
+    client, launcher, touches = api
+
+    response = client.get(
+        f"{BASE}/screenshot",
+        params={"format": "jpeg", "quality": 60},
+        headers=HEADERS,
+    )
+
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "image/jpeg"
+    assert launcher.calls == [
+        ("p", "screenshot", {"full_page": False, "image_format": "jpeg", "quality": 60}, 60)
+    ]
+    assert touches == ["p"]
+
+
+def test_screenshot_unknown_format_is_rejected(api) -> None:
+    client, launcher, touches = api
+
+    response = client.get(f"{BASE}/screenshot", params={"format": "webp"}, headers=HEADERS)
+
+    assert response.status_code == 422
+    assert launcher.calls == []
+    assert touches == []
+
+
+def test_screenshot_json_still_uses_png(api) -> None:
+    client, launcher, touches = api
+
+    response = client.get(f"{BASE}/screenshot", params={"format": "json"}, headers=HEADERS)
+
+    assert response.status_code == 200
+    assert launcher.calls == [
+        ("p", "screenshot", {"full_page": False, "image_format": "png", "quality": 75}, 60)
+    ]
+    body = response.json()
+    assert body["image_format"] == "png"
+    assert body["image_base64"] == PNG
+    # MCP 兼容键：browser_screenshot 仍读 png_base64。
+    assert body["png_base64"] == PNG
 
 
 def test_unknown_action_is_a_404(api) -> None:

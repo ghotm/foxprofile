@@ -1183,7 +1183,7 @@ async function openMcpGuide() {
 }
 
 // --- Remote viewer -----------------------------------------------------------
-let viewing = null, viewTimer = null, shotUrl = null, shotInFlight = false;
+let viewing = null, viewTimer = null, shotUrl = null, shotInFlight = false, shotEtag = null;
 function page(path) { return `/browser/${enc(viewing)}/page/${path}`; }
 function openNovnc(name) {
   // The token is the API token; the page injects the profile's own noVNC
@@ -1195,10 +1195,13 @@ async function openViewer(name) {
   $("v-name").textContent = name;
   $("viewer").classList.remove("hidden");
   await updateScreen(true);
-  viewTimer = setInterval(() => updateScreen(false), 2000);
+  // JPEG 单帧远小于 PNG，1s 一帧更流畅；串行门 + 304 让静止画面几乎零开销。
+  viewTimer = setInterval(() => updateScreen(false), 1000);
 }
 function closeViewer() {
   clearInterval(viewTimer); viewTimer = null; viewing = null;
+  // 清掉 ETag：下次打开是另一段画面，不能拿旧值直接换回 304。
+  shotEtag = null;
   if (shotUrl) { URL.revokeObjectURL(shotUrl); shotUrl = null; }
   const img = $("v-screen"); if (img) img.src = "";
   $("viewer").classList.add("hidden");
@@ -1208,7 +1211,16 @@ async function updateScreen(withTabs) {
   if (!viewing || shotInFlight || document.hidden) return;
   shotInFlight = true;
   try {
-    const res = await api("GET", page("screenshot"), undefined, { raw: true });
+    // JPEG + If-None-Match：画面静止时服务端回 304，不重建 objectURL、不闪图。
+    // api() 不支持自定义请求头，这里直接 fetch，并自己处理 401（与 api 一致）。
+    const headers = {};
+    if (token) headers.Authorization = "Bearer " + token;
+    if (shotEtag) headers["If-None-Match"] = shotEtag;
+    const res = await fetch("/api/v1" + page("screenshot") + "?format=jpeg&quality=75", { headers });
+    if (res.status === 401) { showLogin(); return; }
+    if (res.status === 304) { if (withTabs) await updateTabs(); return; }
+    if (!res.ok) throw new ApiError(res.status, res.statusText || `HTTP ${res.status}`);
+    shotEtag = res.headers.get("ETag");
     const url = URL.createObjectURL(await res.blob());
     $("v-screen").src = url;
     if (shotUrl) URL.revokeObjectURL(shotUrl);

@@ -21,6 +21,7 @@
 - **页面内挑战求解器接线（M5）**：`handle_challenge` 现在支持 GeeTest v4 滑块与数美 `mode-spatial_select` 点选。GeeTest 没有独立的 `ChallengeType`，走 `solvers/embedded.py` 的 HTML 预筛通道：检测结果为 `none` 时先用 `geetest` / `gt_container` / `initGeetest` 判断是否值得碰页面，未命中时一次 `evaluate` 都不多发；数美作为 `DEFAULT_SOLVERS` 的一员，`PAGE_CAPTCHA_TYPES` 只保留 hCaptcha、reCAPTCHA 与 DuckDuckGo。两者都在本地用 Pillow 离线分析截图，求解结果仍经 `persistent_browser_wall` 终态复核；包根新导出 `solve_geetest` / `solve_shumei` / `solve_embedded` / `match_geetest_piece` / `find_geetest_notch` / `analyze_click_captcha` / `has_geetest_slide` / `has_shumei_widget` / `ShumeiTarget`。
 
 ### Thay đổi
+- **查看屏幕更流畅、更省带宽**：面板截图轮询改用 JPEG（`?format=jpeg&quality=75`，1 秒一帧），并按 `ETag`/`If-None-Match` 跳过静止画面——304 时不传帧、不重建图片（零带宽）；同时修复 DPR≠1 时点击坐标偏移：截图固定 `scale=css`，图像尺寸等于 CSS 像素，`click-at` 坐标 1:1。`GET /browser/<name>/page/screenshot` 现支持 `format=jpeg|png|json` 与 `quality`（1–100）；MCP 的 `browser_screenshot` 行为不变（`format=json` 仍返回 PNG）。
 - Web 面板语言从越南语改为中文：默认 `zh`（点"中文"），English 仍可用；文档新增中文版 `README.zh.md` 取代 `README.vi.md`。
 - Ở chế độ server (`python -m src.server`), mỗi profile chạy một launch server WebSocket với context bền (`FOXPROFILE_WS_MODE=1`), và REST/MCP trở thành client của chính phiên đó thay vì runner tự mở trình duyệt. Hành vi REST/MCP không đổi; chế độ desktop giữ nguyên.
 - Dữ liệu cũ được nâng cấp tại chỗ: profile thiếu `novnc`/`captcha`/`click_stealth` nhận `false`, có ghi `schema_version.json`; nếu `runtime.json` khác phiên bản đang chạy, FoxProfile sao lưu profile vào `backups/` rồi từ chối khởi động, không tự xóa hay tạo lại profile.

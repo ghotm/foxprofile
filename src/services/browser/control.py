@@ -262,7 +262,25 @@ class PageController:
         await page.locator(selector).first.wait_for(timeout=timeout)
         return await self._describe(page)
 
-    async def screenshot(self, full_page: bool = False) -> dict[str, Any]:
+    async def screenshot(
+        self,
+        full_page: bool = False,
+        image_format: str = "png",
+        quality: int | None = None,
+    ) -> dict[str, Any]:
+        """当前标签页截图，base64 编码进 JSON 返回。
+
+        ``image_format`` 支持 ``png``（默认）与 ``jpeg``；``quality`` 只对 jpeg
+        生效（越界钳到 1..100），png 时忽略。固定 ``scale="css"``：截图尺寸等于
+        CSS 像素，面板把图像坐标直接交给 ``click_at`` 才不会在 DPR≠1 时偏移
+        （Playwright 默认 ``scale="device"`` 会把图像放大 devicePixelRatio 倍）。
+
+        返回键为 ``image_base64``/``image_format``；png 时额外保留
+        ``png_base64``，兼容既有 MCP 调用方（``src/mcp_server/server.py`` 的
+        ``browser_screenshot`` 读这个键）。
+        """
+        if image_format not in ("png", "jpeg"):
+            raise ControlError(f"不支持的截图格式：{image_format!r}（仅 png / jpeg）")
         page = await self._page()
         if full_page:
             height = await page.evaluate("() => document.documentElement.scrollHeight")
@@ -271,8 +289,25 @@ class PageController:
                     f"Page is {height}px tall; full-page screenshots are limited to "
                     f"{MAX_FULL_PAGE_HEIGHT}px. Scroll and take viewport screenshots instead.",
                 )
-        png = await page.screenshot(full_page=full_page, type="png")
-        return {**await self._describe(page), "png_base64": base64.b64encode(png).decode()}
+        if image_format == "jpeg":
+            # quality 只对 jpeg 生效，钳到 Playwright 接受的 1..100。
+            shot_quality = min(100, max(1, quality)) if quality is not None else None
+        else:
+            # png 不接受 quality，传 None 让 Playwright 忽略。
+            shot_quality = None
+        shot = await page.screenshot(
+            full_page=full_page, type=image_format, quality=shot_quality, scale="css"
+        )
+        encoded = base64.b64encode(shot).decode()
+        result: dict[str, Any] = {
+            **await self._describe(page),
+            "image_base64": encoded,
+            "image_format": image_format,
+        }
+        if image_format == "png":
+            # 兼容键：jpeg 时这个名字会误导，只有 png 才保留。
+            result["png_base64"] = encoded
+        return result
 
     async def evaluate(self, script: str) -> dict[str, Any]:
         page = await self._page()

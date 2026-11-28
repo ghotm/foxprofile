@@ -317,7 +317,7 @@ logs/foxprofile_YYYYMMDD.log                   每日日志
 | `GET` | `/browser/{name}/page/snapshot` · `text` | 页面无障碍树（用于选择 selector）、页面文本 |
 | `POST` | `/browser/{name}/page/click` · `type` · `press` · `wait` | 点击、输入、按键、等待元素（Playwright selector） |
 | `POST` | `/browser/{name}/page/click-at` · `keyboard` | 按坐标点击、向焦点元素输入 |
-| `GET` | `/browser/{name}/page/screenshot` | 标签页的 PNG（`?format=json` 返回 base64） |
+| `GET` | `/browser/{name}/page/screenshot` | 标签页的 PNG/JPEG（`?format=jpeg&quality=75`；`?format=json` 返回 base64；支持 ETag/304；图像按 CSS 像素输出，`click-at` 坐标 1:1） |
 | `POST` | `/browser/{name}/page/evaluate` | 执行 JavaScript |
 | `GET` / `POST` | `/browser/{name}/page/tabs` | 列出标签页 / 打开新标签页 |
 | `POST` / `DELETE` | `/browser/{name}/page/tabs/{index}/select` · `/page/tabs/{index}` | 选择 / 关闭标签页 |
