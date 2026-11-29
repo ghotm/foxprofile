@@ -98,6 +98,7 @@ def main() -> None:
     app = create_app(container, self_url=f"http://127.0.0.1:{port}")
     logger.info("FoxProfile server on http://%s:%s (panel at /)", host, port)
     print(f"FoxProfile panel: http://{host}:{port}/   API docs: http://{host}:{port}/docs")
+    print(f"Like FoxProfile? Support it: {SUPPORT_URL}")
     try:
         uvicorn.run(app, host=host, port=port, log_level="warning")
     finally:

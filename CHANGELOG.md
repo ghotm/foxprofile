@@ -4,7 +4,7 @@
 
 ## [Unreleased]
 
-### Thêm
+### 新增
 - **空闲自动释放浏览器**：全局设置 `FOXPROFILE_IDLE_RELEASE_MINUTES`（默认 60 分钟，`0` 关闭）作为初始值；有外部 WS client 或 noVNC 观看者连接时保持运行，全部断开后超过设定时间自动调用 `stop_profile`（与手动停止相同的优雅关闭，cookie 正常落盘）。可在 web 面板或 `GET/PATCH /api/v1/settings` 修改，改动保存在 `settings.json`。
 - **MCP 对齐 REST 缺口**：新增 `delete_profile(name)`（要求 profile 已停止，删除时一并移除其数据目录与 fingerprint，不可恢复；不存在返回 404）。空闲释放阈值刻意**不**提供 MCP 工具——它属于运维设置，只从 web 面板或 `PATCH /api/v1/settings` 修改，避免模型自行放宽资源回收策略。
 - **MCP 再补齐四个 REST 缺口**：新增 `browser_keyboard(profile, text)`（向当前焦点元素发送键盘输入，无需 selector，对应 `POST /browser/<name>/page/keyboard`）与 `check_geo(proxy="", timezone="", locale="")`（保存 profile 前预览「代理 + 时区 + 语言」组合的落地国家/城市、自动时区与冲突告警，对应 `POST /proxy/geo-check`，空字符串表示未提供）；`browser_navigate` 新增 `wait_until`（`load` / `domcontentloaded` / `networkidle` / `commit`，默认 `load`，始终随 body 发送）；`browser_type` 新增 `timeout_ms`（默认 `10000`，范围 100–120000，映射到 REST body 的 `timeout` 键）。
@@ -33,6 +33,13 @@
 
 ### 移除
 - 移除 Flet 桌面端，只保留 web 面板、REST API 和 MCP 三个入口；`flet` 依赖一并删除。桌面端相关测试与文档段落同步移除，代码仍可从 git 历史找回。
+### 移除
+- 移除 Flet 桌面端，只保留 web 面板、REST API 和 MCP 三个入口；`flet` 依赖一并删除。桌面端相关测试与文档段落同步移除，代码仍可从 git 历史找回。
+
+## [2.5.0] - 2026-11-25
+
+### 新增
+- web 面板侧栏底部新增“Buy me a coffee”支持链接与版权行（GitHub 链接、版本、MIT 许可）。它们只是普通链接，用户点击前不发起任何网络请求。
 
 ## [2.4.1] - 2026-11-18
 
@@ -105,7 +112,9 @@
 
 Phát hành đầu tiên của FoxProfile: vân tay cố định theo profile, proxy riêng, xuất/nhập cookie (JSON và Netscape), REST API, giao diện tiếng Việt/tiếng Anh.
 
-[Unreleased]: https://github.com/chienbm98/foxprofile/compare/v2.4.0...HEAD
+[Unreleased]: https://github.com/chienbm98/foxprofile/compare/v2.5.0...HEAD
+[2.5.0]: https://github.com/chienbm98/foxprofile/compare/v2.4.1...v2.5.0
+[2.4.1]: https://github.com/chienbm98/foxprofile/compare/v2.4.0...v2.4.1
 [2.4.0]: https://github.com/chienbm98/foxprofile/compare/v2.3.1...v2.4.0
 [2.3.1]: https://github.com/chienbm98/foxprofile/compare/v2.3.0...v2.3.1
 [2.3.0]: https://github.com/chienbm98/foxprofile/compare/v2.2.0...v2.3.0
