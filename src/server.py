@@ -44,6 +44,7 @@ def main() -> None:
     from src.api.app import create_app
     from src.api.auth import check_bind_safety
     from src.core import config, migration
+    from src.core.about import SUPPORT_URL
     from src.core.container import Container
     from src.core.logging import get_logger
 
