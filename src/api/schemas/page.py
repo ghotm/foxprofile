@@ -40,6 +40,13 @@ class ClickAtRequest(BaseModel):
     y: float = Field(ge=0, description="Viewport Y in CSS pixels, as on a screenshot")
 
 
+class ScrollRequest(BaseModel):
+    dx: int = Field(0, ge=-20000, le=20000)
+    dy: int = Field(0, ge=-20000, le=20000)
+    x: int | None = Field(None, ge=0, le=20000)
+    y: int | None = Field(None, ge=0, le=20000)
+
+
 class KeyboardTypeRequest(BaseModel):
     text: str = Field(max_length=20_000)
 

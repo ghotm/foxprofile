@@ -99,6 +99,20 @@ def api(tmp_path, monkeypatch):
             {"script": "document.title"},
         ),
         (
+            "post",
+            "/scroll",
+            {"json": {"dy": 300}},
+            "scroll",
+            {"dx": 0, "dy": 300},
+        ),
+        (
+            "post",
+            "/scroll",
+            {"json": {"dx": 10, "dy": -20, "x": 5, "y": 6}},
+            "scroll",
+            {"dx": 10, "dy": -20, "x": 5, "y": 6},
+        ),
+        (
             "get",
             "/snapshot",
             {"params": {"max_chars": 1234}},
@@ -195,6 +209,16 @@ def test_screenshot_json_still_uses_png(api) -> None:
     assert body["image_base64"] == PNG
     # MCP 兼容键：browser_screenshot 仍读 png_base64。
     assert body["png_base64"] == PNG
+
+
+def test_scroll_rejects_out_of_range_deltas(api) -> None:
+    client, launcher, touches = api
+
+    response = client.post(f"{BASE}/scroll", json={"dx": 30000}, headers=HEADERS)
+
+    assert response.status_code == 422
+    assert launcher.calls == []
+    assert touches == []
 
 
 def test_unknown_action_is_a_404(api) -> None:

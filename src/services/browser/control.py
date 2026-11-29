@@ -251,6 +251,32 @@ class PageController:
         await page.mouse.click(x, y)
         return await self._describe(page)
 
+    async def scroll(
+        self, dx: int = 0, dy: int = 0, x: int | None = None, y: int | None = None
+    ) -> dict[str, Any]:
+        """滚动当前标签页；``dx``/``dy`` 为正时向右/向下。
+
+        滚轮事件作用于指针下方的滚动容器（页面本身、iframe 或内部可滚动区域），
+        因此给了 ``x``/``y`` 时必须先把指针移过去，否则滚动的可能是别的容器。
+        ``mouse.wheel`` 在部分 Firefox/Juggler 版本上不可用，抛异常时降级为
+        ``window.scrollBy``；两者都失败只返回 ``scrolled: False``，不冒泡成
+        REST 错误（滚动失败不应让面板弹错）。
+        """
+        page = await self._page()
+        if x is not None and y is not None:
+            await page.mouse.move(x, y)
+        try:
+            await page.mouse.wheel(dx, dy)
+            return {"scrolled": True}
+        except Exception as e:
+            logger.debug("mouse.wheel 不可用，降级为 scrollBy：%s", e)
+        try:
+            await page.evaluate("([dx, dy]) => window.scrollBy(dx, dy)", [dx, dy])
+            return {"scrolled": True}
+        except Exception as e:
+            logger.debug("scrollBy 也失败：%s", e)
+            return {"scrolled": False}
+
     async def keyboard_type(self, text: str) -> dict[str, Any]:
         """Type into whatever element has focus."""
         page = await self._page()
@@ -389,6 +415,7 @@ class PageController:
         "type",
         "press",
         "click_at",
+        "scroll",
         "keyboard_type",
         "wait_for",
         "screenshot",

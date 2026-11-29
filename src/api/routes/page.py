@@ -21,6 +21,7 @@ from ..schemas.page import (
     KeyboardTypeRequest,
     NavigateRequest,
     PressRequest,
+    ScrollRequest,
     TabNewRequest,
     TypeRequest,
     WaitRequest,
@@ -117,6 +118,15 @@ def press(name: str, body: PressRequest, pm=_PM, bl=_BL, tracker=_AT) -> dict:
 def click_at(name: str, body: ClickAtRequest, pm=_PM, bl=_BL, tracker=_AT) -> dict:
     """Click viewport coordinates (as on a non-full-page screenshot)."""
     return _run(name, pm, bl, tracker, "click_at", body.model_dump())
+
+
+@router.post("/scroll")
+def scroll(name: str, body: ScrollRequest, pm=_PM, bl=_BL, tracker=_AT) -> dict:
+    """滚动当前标签页；`dx`/`dy` 为像素，正数向下/向右。
+
+    `x`/`y` 可选：先把指针移到该 CSS 坐标再滚（滚轮作用于指针下的滚动容器）。
+    """
+    return _run(name, pm, bl, tracker, "scroll", body.model_dump(exclude_none=True))
 
 
 @router.post("/keyboard")

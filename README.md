@@ -319,6 +319,7 @@ Prefix `/api/v1`. The full reference is at `/docs` while the app is running.
 | `GET` | `/browser/{name}/page/snapshot` · `text` | Accessibility tree of the page (for picking selectors), page text |
 | `POST` | `/browser/{name}/page/click` · `type` · `press` · `wait` | Click, type, press a key, wait for an element (Playwright selectors) |
 | `POST` | `/browser/{name}/page/click-at` · `keyboard` | Click at coordinates, type into the focused element |
+| `POST` | `/browser/{name}/page/scroll` | Scroll the active tab (`dx`/`dy` in CSS pixels; optional `x`/`y` move the pointer first, so the wheel hits the container under it) |
 | `GET` | `/browser/{name}/page/screenshot` | PNG or JPEG of the tab (`?format=jpeg&quality=75`; `?format=json` for base64; ETag/304; CSS-sized, so `click-at` maps 1:1) |
 | `POST` | `/browser/{name}/page/evaluate` | Run JavaScript |
 | `GET` / `POST` | `/browser/{name}/page/tabs` | List tabs / open a new tab |

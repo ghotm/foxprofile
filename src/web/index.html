@@ -238,8 +238,9 @@ code { font-family: var(--data); font-size: 12.5px; background: var(--paper-sunk
 .screen-wrap { flex: 1; overflow: auto; display: grid; place-items: start center; padding: 18px; }
 .screen-wrap img:not([src]) { display: none; }
 .screen-wrap img { max-width: 100%; border-radius: 8px; background: #fff; cursor: crosshair; box-shadow: 0 10px 30px -10px rgba(16,38,34,.35); }
-.viewer-type { display: flex; gap: 8px; padding: 10px 14px; background: var(--paper); border-top: 1px solid var(--rule); }
+.viewer-type, .viewer-scroll { display: flex; gap: 8px; padding: 10px 14px; background: var(--paper); border-top: 1px solid var(--rule); }
 .viewer-type .btn { height: 40px; }
+.viewer-scroll .btn { flex: 1; height: 40px; font-size: 16px; line-height: 1; }
 
 @keyframes fade { from { opacity: 0; } }
 @keyframes rise { from { opacity: 0; transform: translateY(8px); } }
@@ -373,6 +374,12 @@ code { font-family: var(--data); font-size: 12.5px; background: var(--paper-sunk
   </div>
   <div class="viewer-tabs" id="v-tabs"></div>
   <div class="screen-wrap"><img id="v-screen" alt=""></div>
+  <div class="viewer-scroll" id="v-scroll">
+    <button class="btn btn-line" type="button" data-scroll="up" data-title="scroll_up">↑</button>
+    <button class="btn btn-line" type="button" data-scroll="down" data-title="scroll_down">↓</button>
+    <button class="btn btn-line" type="button" data-scroll="left" data-title="scroll_left">←</button>
+    <button class="btn btn-line" type="button" data-scroll="right" data-title="scroll_right">→</button>
+  </div>
   <form class="viewer-type" id="v-type">
     <input id="v-text" autocomplete="off">
     <button class="btn btn-ink" type="submit" data-t="type"></button>
@@ -451,6 +458,7 @@ const I18N = {
     geo_warn_locale_country: "Locale {locale} 不属于该 IP 所在国家/地区（{country}）",
     go: "前往", new_tab: "新标签页", type: "输入", type_hint: "在选中的输入框中输入（点击画面可选中输入框）", working: "处理中...",
     back: "后退", reload: "刷新",
+    scroll_up: "向上滚动", scroll_down: "向下滚动", scroll_left: "向左滚动", scroll_right: "向右滚动",
     idle_release: "空闲释放", idle_release_label: "空闲释放（分钟）", idle_minutes: "分钟", idle_save: "保存",
     idle_saved: "空闲释放时间已更新",
     idle_off_hint: "已关闭，浏览器不会被自动释放", idle_range: "请输入 0–1440 分钟",
@@ -520,6 +528,7 @@ const I18N = {
     geo_warn_locale_country: "Locale {locale} does not belong to the IP's country ({country})",
     go: "Go", new_tab: "New tab", type: "Type", type_hint: "Type into the focused field (click the screen to focus one)", working: "Working...",
     back: "Back", reload: "Reload",
+    scroll_up: "Scroll up", scroll_down: "Scroll down", scroll_left: "Scroll left", scroll_right: "Scroll right",
     idle_release: "Idle release", idle_release_label: "Idle release (minutes)", idle_minutes: "minutes",
     idle_save: "Save", idle_saved: "Idle release updated",
     idle_off_hint: "Off, browsers will not be released automatically", idle_range: "Enter 0–1440 minutes",
@@ -1262,6 +1271,40 @@ $("v-type").onsubmit = (e) => {
   act("POST", page("keyboard"), { text });
 };
 document.querySelectorAll("[data-key]").forEach((b) => { b.onclick = () => act("POST", page("press"), { key: b.dataset.key }); });
+// 滚动按钮：一次滚 70% 视口。截图固定 scale=css，图像尺寸即 CSS 像素。
+const SCROLL_AXIS = { up: ["y", -1], down: ["y", 1], left: ["x", -1], right: ["x", 1] };
+document.querySelectorAll("[data-scroll]").forEach((b) => {
+  b.onclick = () => {
+    const [axis, sign] = SCROLL_AXIS[b.dataset.scroll];
+    const img = $("v-screen");
+    const span = axis === "y" ? (img.naturalHeight || 600) : (img.naturalWidth || 800);
+    const delta = sign * Math.round(span * 0.7);
+    act("POST", page("scroll"), axis === "y" ? { dx: 0, dy: delta } : { dx: delta, dy: 0 });
+  };
+});
+// 滚轮转发：120ms 内累积 delta，换算成图像 CSS 坐标后一次发出。滚轮作用于
+// 指针下的滚动容器，所以每次都带上指针坐标；act() 已负责刷新一帧。
+const wheelAcc = { timer: null, dx: 0, dy: 0, x: 0, y: 0 };
+$("v-screen").addEventListener("wheel", (e) => {
+  if (!viewing) return;
+  e.preventDefault();
+  const img = e.currentTarget, rect = img.getBoundingClientRect();
+  // deltaMode=1 是“行”，按一行 16px 折算，否则一次只滚几像素。
+  const unit = e.deltaMode === 1 ? 16 : 1;
+  wheelAcc.dx += e.deltaX * unit; wheelAcc.dy += e.deltaY * unit;
+  wheelAcc.x = (e.clientX - rect.left) * (img.naturalWidth / rect.width);
+  wheelAcc.y = (e.clientY - rect.top) * (img.naturalHeight / rect.height);
+  if (wheelAcc.timer) return;
+  wheelAcc.timer = setTimeout(() => {
+    wheelAcc.timer = null;
+    // 有些触控板会发 delta 全为 0 的事件：没有位移就不打扰后端。
+    if (!wheelAcc.dx && !wheelAcc.dy) return;
+    const body = { dx: Math.round(wheelAcc.dx), dy: Math.round(wheelAcc.dy),
+      x: Math.round(wheelAcc.x), y: Math.round(wheelAcc.y) };
+    wheelAcc.dx = 0; wheelAcc.dy = 0;
+    act("POST", page("scroll"), body);
+  }, 120);
+}, { passive: false });
 
 // --- Boot ----------------------------------------------------------------------
 let listTimer = null;
